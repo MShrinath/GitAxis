@@ -1,9 +1,12 @@
 .vscode/**
+.vscode-test/**
 .github/**
+website/**
 *.vsix
 src/**
 test/**
 out/**
+dist/*.map
 tsconfig.json
 esbuild.js
 PLAN.md
@@ -19,4 +22,10 @@ node_modules/**
 media/demo.mp4
 media/demo-poster.jpg
 media/social-preview.png
+media/icon-128.png
+media/lockup-dark.svg
+media/lockup-light.svg
+media/logo-small.svg
+media/logo.svg
+media/workflow.svg
 docs/**
