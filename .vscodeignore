@@ -1,6 +1,10 @@
 .vscode/**
 .vscode-test/**
 .github/**
+.agents/**
+.playwright-mcp/**
+.worktrees/**
+worktrees/**
 website/**
 *.vsix
 src/**

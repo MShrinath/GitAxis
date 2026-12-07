@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.14.6] - 2026-12-07
+
+### Added
+- **Integrated Terminal `GIT_ASKPASS` Support**: Automatically injects `GIT_ASKPASS` via VS Code's non-persistent terminal environment collection for active PAT profiles, enabling raw `git clone`, `git pull`, and `git push` commands in integrated terminals without storing tokens on disk.
+
+### Security & Hardening
+- **Webview XSS & Auth-Type Preservation**: Replaced `innerHTML` interpolation in token/SSH verification results with safe DOM `.textContent` updates, and preserved `github-cli` and `credential-manager` auth types across sidebar editing and form pre-fill.
+- **Host, SSH & `.gitconfig` Validation**: Enforced `Validation.isValidHost()` on profile creation/updates, blocked `-F` without space and unsafe SSH options, aligned `Platform.resolveSshCommand()`, and stripped newlines from `github.username` in generated `.gitconfig` fallback rules.
+- **Status Bar & Error Sanitization**: Removed unnecessary `isTrusted = true` on status bar `MarkdownString` tooltips and sanitized URLs in error messages.
+
+### Fixed
+- **Profile Switching & Cleanup**: Prevented evicting credentials before global-scope confirmation, preserved same-target PAT credentials when switching profiles, cleaned per-repo credential helpers on profile deletion, and pruned stale `.gitconfig` include files.
+- **Discovery, Operations & Lifecycle**: Improved `GitHubCliDiscovery.detectAccounts()` partial-failure parsing, guarded `OperationManager.validate()` / `SafetyChecker` against optional `target` and `input`, fixed `TerminalAskpassService` explicit `:443` host matching and concurrency/413 handling, and awaited/caught async UI handlers.
+
+---
+
 ## [0.14.5] - 2026-11-19
 
 ### Security & Hardening
