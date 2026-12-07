@@ -360,6 +360,8 @@ export class HtmlBuilder {
           <option value="none">None</option>
           <option value="pat" selected>Personal Access Token (PAT)</option>
           <option value="ssh">SSH Key</option>
+          <option value="github-cli">GitHub CLI (gh)</option>
+          <option value="credential-manager">Git Credential Manager</option>
         </select>
       </div>
 

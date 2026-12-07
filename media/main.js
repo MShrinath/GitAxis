@@ -73,8 +73,36 @@
     if (/[\r\n"';#&|`$><\x00-\x1f\x7f]/.test(trimmed)) return false;
     if (trimmed.includes('..')) return false;
     if (trimmed.startsWith('-')) return false;
-    if (/proxycommand/i.test(trimmed) || /localcommand/i.test(trimmed) || /remotecommand/i.test(trimmed) || /pkcs11provider/i.test(trimmed) || /securitykeyprovider/i.test(trimmed) || /\s-F\s/i.test(trimmed)) {
+    if (
+      /proxycommand/i.test(trimmed) ||
+      /localcommand/i.test(trimmed) ||
+      /remotecommand/i.test(trimmed) ||
+      /pkcs11provider/i.test(trimmed) ||
+      /securitykeyprovider/i.test(trimmed) ||
+      /(?:^|\s)-F/i.test(trimmed)
+    ) {
       return false;
+    }
+    if (/^ssh\s+/i.test(trimmed)) {
+      const tokens = trimmed.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+      if (tokens.length < 3 || tokens[0].toLowerCase() !== 'ssh') return false;
+      let hasIdentity = false;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (tok === '-i') {
+          const next = tokens[++i];
+          if (!next || next.startsWith('-') || next.includes('..')) return false;
+          hasIdentity = true;
+        } else if (tok === '-o') {
+          const next = tokens[++i];
+          if (next !== 'IdentitiesOnly=yes') return false;
+        } else if (tok === '-oIdentitiesOnly=yes') {
+          continue;
+        } else {
+          return false;
+        }
+      }
+      return hasIdentity && trimmed.length <= 512;
     }
     return trimmed.length > 0 && trimmed.length <= 512;
   }
@@ -176,11 +204,11 @@
     resetPatAndScope();
     const patStatus = document.getElementById('pat-verify-status');
     if (patStatus) {
-      patStatus.innerHTML = '';
+      patStatus.textContent = '';
     }
     const sshStatus = document.getElementById('ssh-verify-status');
     if (sshStatus) {
-      sshStatus.innerHTML = 'Leave blank to use default SSH agent/keys.';
+      sshStatus.textContent = 'Leave blank to use default SSH agent/keys.';
     }
     if (document.getElementById('form-title')) document.getElementById('form-title').innerText = 'CREATE / EDIT PROFILE';
     const submitBtn = document.getElementById('form-submit-btn');
@@ -217,16 +245,17 @@
     }
     if (document.getElementById('form-auth-type')) {
       const aType = p.authentication?.type || 'none';
-      document.getElementById('form-auth-type').value = (aType === 'ssh' || aType === 'pat') ? aType : 'none';
+      const allowedTypes = ['none', 'pat', 'ssh', 'github-cli', 'credential-manager'];
+      document.getElementById('form-auth-type').value = allowedTypes.includes(aType) ? aType : 'none';
     }
     updateAuthTypeVisibility();
     const patStatus = document.getElementById('pat-verify-status');
     if (patStatus) {
-      patStatus.innerHTML = '';
+      patStatus.textContent = '';
     }
     const sshStatus = document.getElementById('ssh-verify-status');
     if (sshStatus) {
-      sshStatus.innerHTML = 'Leave blank to use default SSH agent/keys.';
+      sshStatus.textContent = 'Leave blank to use default SSH agent/keys.';
     }
     const verifyPatBtn = document.getElementById('btn-verify-pat');
     if (verifyPatBtn) {
@@ -271,6 +300,10 @@
       if (document.getElementById('form-ssh-key')) document.getElementById('form-ssh-key').value = acc.authentication?.sshKeyPath || '';
     } else if (acc.authentication?.type === 'pat') {
       if (document.getElementById('form-auth-type')) document.getElementById('form-auth-type').value = 'pat';
+    } else if (acc.authentication?.type === 'github-cli') {
+      if (document.getElementById('form-auth-type')) document.getElementById('form-auth-type').value = 'github-cli';
+    } else if (acc.authentication?.type === 'credential-manager') {
+      if (document.getElementById('form-auth-type')) document.getElementById('form-auth-type').value = 'credential-manager';
     } else if (acc.authentication?.type === 'none' || !acc.authentication?.type) {
       if (document.getElementById('form-auth-type')) document.getElementById('form-auth-type').value = 'none';
     }
@@ -604,15 +637,22 @@
         }
         if (statusEl) {
           const missingRepo = msg.scopes && msg.scopes.length > 0 && !msg.scopes.includes('repo');
+          const span = document.createElement('span');
           if (missingRepo) {
-            statusEl.innerHTML = '<span class="status-unverified">Verified @' + (msg.login || 'user') + ' (Warning: missing repo scope)</span>';
+            span.className = 'status-unverified';
+            span.textContent = 'Verified @' + (msg.login || 'user') + ' (Warning: missing repo scope)';
           } else {
-            statusEl.innerHTML = '<span class="status-verified">Verified @' + (msg.login || 'user') + '</span>';
+            span.className = 'status-verified';
+            span.textContent = 'Verified @' + (msg.login || 'user');
           }
+          statusEl.replaceChildren(span);
         }
       } else {
         if (statusEl) {
-          statusEl.innerHTML = '<span class="status-unverified">' + (msg.message || 'Verification failed') + '</span>';
+          const span = document.createElement('span');
+          span.className = 'status-unverified';
+          span.textContent = msg.message || 'Verification failed';
+          statusEl.replaceChildren(span);
         }
       }
     } else if (msg.command === 'testSshResult') {
@@ -642,11 +682,17 @@
           }
         }
         if (statusEl) {
-          statusEl.innerHTML = '<span class="status-verified">' + (msg.message || ('Authenticated as @' + msg.login)) + '</span>';
+          const span = document.createElement('span');
+          span.className = 'status-verified';
+          span.textContent = msg.message || ('Authenticated as @' + (msg.login || 'user'));
+          statusEl.replaceChildren(span);
         }
       } else {
         if (statusEl) {
-          statusEl.innerHTML = '<span class="status-unverified">' + (msg.message || 'SSH test failed') + '</span>';
+          const span = document.createElement('span');
+          span.className = 'status-unverified';
+          span.textContent = msg.message || 'SSH test failed';
+          statusEl.replaceChildren(span);
         }
       }
     } else if (msg.command === 'profileDeleted') {

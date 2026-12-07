@@ -41,7 +41,7 @@ jobs:
         run: npm test
 
       - name: Build and package VSIX
-        run: npx --yes @vscode/vsce package --no-dependencies
+        run: npx --yes @vscode/vsce@^3.2.0 package --no-dependencies
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

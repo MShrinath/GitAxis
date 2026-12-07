@@ -398,7 +398,7 @@ export class AccountVerifier {
               success: false,
               status: 'failed',
               login: expectedUsername,
-              message: `Error verifying credential helper token: ${String(fetchErr)}`,
+              message: `Error verifying credential helper token: ${Validation.sanitizeUrl(String(fetchErr))}`,
             };
           }
         }

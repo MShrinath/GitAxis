@@ -298,10 +298,14 @@ export class FolderRuleManager {
 
     // Credential username
     const host = Platform.normalizeGitHubHost(profile.github?.host);
-    const ghUsername = profile.github?.username?.trim();
-    if (ghUsername && Validation.isValidHost(host)) {
+    const rawGhUsername = profile.github?.username?.replace(/[\r\n]+/g, '').trim();
+    if (rawGhUsername && Validation.isValidHost(host)) {
+      const ghNeedsQuotes = /[#;\\"]/.test(rawGhUsername);
+      const cleanGhUsername = ghNeedsQuotes
+        ? `"${rawGhUsername.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+        : rawGhUsername;
       lines.push(`[credential "https://${host}"]`);
-      lines.push(`\tusername = ${ghUsername}`);
+      lines.push(`\tusername = ${cleanGhUsername}`);
     }
 
     return lines.join('\n') + '\n';
@@ -498,12 +502,29 @@ export class FolderRuleManager {
     await fs.promises.mkdir(this.profilesDir, { recursive: true });
 
     // Write include files for each profile with folder rules
+    const activeConfigPaths = new Set<string>();
     for (const profile of profiles) {
       if (!profile.folderRules || profile.folderRules.length === 0) continue;
       const filePath = this.getProfileConfigPath(profile);
+      activeConfigPaths.add(path.resolve(filePath));
       await this.writeProfileConfigFile(filePath, profile);
       filesWritten.push(filePath);
       logger.info(`Wrote GitAxis include config for ${profile.name} at ${filePath}`);
+    }
+
+    // Prune stale .gitconfig include files no longer referenced by any profile with folder rules
+    try {
+      const entries = await fs.promises.readdir(this.profilesDir);
+      for (const entry of entries) {
+        if (!entry.endsWith('.gitconfig')) continue;
+        const fullPath = path.resolve(this.profilesDir, entry);
+        if (!activeConfigPaths.has(fullPath)) {
+          await fs.promises.unlink(fullPath);
+          logger.info(`Pruned stale GitAxis include config at ${fullPath}`);
+        }
+      }
+    } catch (err) {
+      logger.debug(`Failed to prune stale include configs in ${this.profilesDir}: ${String(err)}`);
     }
 
     // Write updated ~/.gitconfig safely with backup and atomic write

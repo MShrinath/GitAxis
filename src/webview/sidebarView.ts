@@ -284,10 +284,21 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
             if (this.accountVerifier) {
               const repoPath = await this.getActiveRepoPath();
               const res = await this.accountVerifier.verifyProfile(profile, repoPath, { force: true, onDemand: true });
+              this.profileStatuses[profile.id] = {
+                verified: res.success,
+                status: res.status || (res.success ? 'verified' : 'failed'),
+                message: res.message,
+              };
               this.view?.webview.postMessage({
                 command: 'verificationResult',
                 profileId: message.profileId,
                 result: res,
+              });
+              const active = await this.profileManager.getActiveProfile();
+              this.view?.webview.postMessage({
+                command: 'verificationStatuses',
+                statuses: this.profileStatuses,
+                activeProfileId: active?.id,
               });
               if (res.success) {
                 if (await this.profileManager.syncVerifiedLogin(profile, res.login, this.onProfileChanged)) {
@@ -304,6 +315,14 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           case 'verifyToken': {
             const token = typeof message.token === 'string' ? message.token.trim() : '';
             const host = typeof message.host === 'string' && message.host.trim() ? message.host.trim() : 'github.com';
+            if (!Validation.isValidHost(host)) {
+              this.view?.webview.postMessage({
+                command: 'verifyTokenResult',
+                success: false,
+                message: 'Invalid GitHub host.',
+              });
+              break;
+            }
             if (!token) {
               this.view?.webview.postMessage({
                 command: 'verifyTokenResult',
@@ -336,6 +355,14 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           case 'testSshKey': {
             const sshKeyPath = typeof message.sshKeyPath === 'string' ? message.sshKeyPath.trim() : undefined;
             const host = typeof message.host === 'string' && message.host.trim() ? message.host.trim() : 'github.com';
+            if (!Validation.isValidHost(host)) {
+              this.view?.webview.postMessage({
+                command: 'testSshResult',
+                success: false,
+                message: 'Invalid GitHub host.',
+              });
+              break;
+            }
             if (this.accountVerifier) {
               const res = await this.accountVerifier.verifySshKey(sshKeyPath, host);
               this.view?.webview.postMessage({
@@ -363,7 +390,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
-    this.refresh();
+    this.refresh().catch(err => logger.error(`Initial sidebar refresh error: ${String(err)}`));
   }
 
   public async importAllAccounts(): Promise<void> {
@@ -561,6 +588,18 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
         source: 'user-input',
         sshKeyPath: existingProfile ? '' : undefined,
       };
+    } else if (data.authType === 'github-cli') {
+      authConfig = {
+        type: 'github-cli',
+        source: 'github-cli',
+        sshKeyPath: existingProfile ? '' : undefined,
+      };
+    } else if (data.authType === 'credential-manager') {
+      authConfig = {
+        type: 'credential-manager',
+        source: 'git-credential-manager',
+        sshKeyPath: existingProfile ? '' : undefined,
+      };
     } else if (data.authType === 'pat' || (!data.authType && patVal && patVal.length > 0)) {
       authConfig = {
         type: 'pat',
@@ -590,6 +629,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     }
     if (!Validation.isValidEmail(data.gitEmail)) {
       return 'Please enter a valid Git email address.';
+    }
+    if (typeof data.host === 'string' && data.host.trim() && !Validation.isValidHost(data.host.trim())) {
+      return 'Invalid GitHub host. Host must be a valid hostname (e.g. github.com or git.company.com).';
     }
     const isSsh = data.authType === 'ssh' || (!data.authType && Boolean(data.sshKeyPath && typeof data.sshKeyPath === 'string' && data.sshKeyPath.trim()));
     if (isSsh && data.sshKeyPath && typeof data.sshKeyPath === 'string' && data.sshKeyPath.trim()) {

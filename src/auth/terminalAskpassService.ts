@@ -316,8 +316,14 @@ export class TerminalAskpassService {
       return;
     }
 
-    const activeHost = Platform.normalizeGitHubHost(auth.host || activeProfile.github?.host).toLowerCase();
-    if (parsedPromptUrl.host.toLowerCase() !== activeHost) {
+    const rawActiveHost = Platform.normalizeGitHubHost(auth.host || activeProfile.github?.host).toLowerCase();
+    let normalizedActiveHost = rawActiveHost;
+    try {
+      normalizedActiveHost = new URL(`${parsedPromptUrl.protocol}//${rawActiveHost}`).host.toLowerCase();
+    } catch {
+      // Keep rawActiveHost if URL construction fails
+    }
+    if (parsedPromptUrl.host.toLowerCase() !== normalizedActiveHost) {
       res.writeHead(204, noStoreHeaders);
       res.end();
       return;

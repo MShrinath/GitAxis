@@ -140,9 +140,37 @@ export class Validation {
     if (trimmed.includes('..')) return false;
     // Prevent option injection (cannot start with dash)
     if (trimmed.startsWith('-')) return false;
-    // Reject SSH command injection vectors like ProxyCommand or LocalCommand
-    if (/proxycommand/i.test(trimmed) || /localcommand/i.test(trimmed) || /remotecommand/i.test(trimmed) || /pkcs11provider/i.test(trimmed) || /securitykeyprovider/i.test(trimmed) || /\s-F\s/i.test(trimmed)) {
+    // Reject SSH command injection vectors like ProxyCommand, LocalCommand, -F config file, or arbitrary -o options
+    if (
+      /proxycommand/i.test(trimmed) ||
+      /localcommand/i.test(trimmed) ||
+      /remotecommand/i.test(trimmed) ||
+      /pkcs11provider/i.test(trimmed) ||
+      /securitykeyprovider/i.test(trimmed) ||
+      /(?:^|\s)-F/i.test(trimmed)
+    ) {
       return false;
+    }
+    if (/^ssh\s+/i.test(trimmed)) {
+      const tokens = trimmed.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+      if (tokens.length < 3 || tokens[0]?.toLowerCase() !== 'ssh') return false;
+      let hasIdentity = false;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (tok === '-i') {
+          const next = tokens[++i];
+          if (!next || next.startsWith('-') || next.includes('..')) return false;
+          hasIdentity = true;
+        } else if (tok === '-o') {
+          const next = tokens[++i];
+          if (next !== 'IdentitiesOnly=yes') return false;
+        } else if (tok === '-oIdentitiesOnly=yes') {
+          continue;
+        } else {
+          return false;
+        }
+      }
+      return hasIdentity && trimmed.length <= 512;
     }
     return trimmed.length > 0 && trimmed.length <= 512;
   }

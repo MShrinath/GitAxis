@@ -122,6 +122,10 @@ export class PersistentProfileStore implements ProfileStore {
       throw new Error(`Invalid SSH key path: "${input.authentication.sshKeyPath}"`);
     }
 
+    if (input.github?.host && input.github.host.trim() && !Validation.isValidHost(input.github.host.trim())) {
+      throw new Error(`Invalid GitHub host: "${input.github.host}"`);
+    }
+
     const newProfile: GitProfile = {
       id,
       name: input.name.trim(),
@@ -233,9 +237,13 @@ export class PersistentProfileStore implements ProfileStore {
                 input.github.orgs !== undefined
                   ? input.github.orgs.map(o => o.trim()).filter(Boolean)
                   : current.github?.orgs;
+              const rawHost = input.github.host !== undefined ? input.github.host.trim() : undefined;
+              if (rawHost && !Validation.isValidHost(rawHost)) {
+                throw new Error(`Invalid GitHub host: "${input.github.host}"`);
+              }
               if (effectiveUsername || (effectiveOrgs && effectiveOrgs.length > 0)) {
                 return {
-                  host: input.github.host?.trim() || current.github?.host || 'github.com',
+                  host: rawHost || current.github?.host || 'github.com',
                   username: effectiveUsername,
                   orgs: effectiveOrgs,
                 };

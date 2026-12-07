@@ -113,6 +113,21 @@ export class ProfileManager {
   public async deleteProfile(id: ProfileId): Promise<void> {
     const profile = await this.store.get(id);
     if (profile) {
+      const host = Platform.normalizeGitHubHost(profile.github?.host);
+      const associations = await this.store.getAllAssociations();
+      for (const [repoPath, assocProfileId] of Object.entries(associations)) {
+        if (assocProfileId !== id) continue;
+        try {
+          await this.rejectPatCredential(profile, repoPath);
+          await this.unsetHostConfigKey(host, h => `credential.https://${h}.helper`, repoPath);
+          await this.unsetHostConfigKey(host, h => `credential.https://${h}.username`, repoPath);
+          if (profile.authentication?.type === 'ssh') {
+            await this.gitClient.unsetLocalConfig(repoPath, 'core.sshCommand');
+          }
+        } catch (err) {
+          logger.warn(`Failed to clean up local repo config on ${repoPath} during profile delete: ${String(err)}`);
+        }
+      }
       await this.rejectPatCredential(profile);
     }
     await this.authManager.clearAuthForProfile(id);
@@ -169,16 +184,16 @@ export class ProfileManager {
 
     const repoRoot = (await this.gitClient.resolveRepositoryRoot(repositoryPath)) || repositoryPath;
 
-    const current = await this.store.getActive();
-    if (current && current.id !== id) {
-      await this.rejectPatCredential(current, repoRoot);
-    }
-
     if (repoRoot || profile.git.scope === 'global') {
       const applied = await this.applyIdentityToRepository(profile, repoRoot, confirmGlobalChange);
       if (applied === false) {
         throw new Error(`Profile switch to "${profile.name}" was cancelled by user.`);
       }
+    }
+
+    const current = await this.store.getActive();
+    if (current && current.id !== id) {
+      await this.rejectPatCredential(current, repoRoot);
     }
 
     if (repoRoot) {

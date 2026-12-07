@@ -114,8 +114,8 @@ export class OperationManager implements IOperationManager {
     const warnings: OperationWarning[] = [];
 
     // Target checks
-    if (operation.target.kind === 'local-repository' || operation.target.kind === 'remote') {
-      const repoPath = (operation.input as any).repositoryPath;
+    if (operation.target?.kind === 'local-repository' || operation.target?.kind === 'remote') {
+      const repoPath = (operation.input as any)?.repositoryPath;
       if (!repoPath) {
         errors.push({ code: 'INVALID_INPUT', message: 'Repository path is required for local git operations' });
       }
@@ -666,7 +666,7 @@ export class OperationManager implements IOperationManager {
     auth?: ResolvedAuthentication,
     baseOptions: GitExecOptions = {}
   ): Promise<T> {
-    const input = operation.input as any;
+    const input = (operation.input as any) ?? {};
 
     if (operation.type.startsWith('git.')) {
       return this.dispatchGitOperation<T>(operation.type, input, auth, baseOptions);
@@ -674,7 +674,7 @@ export class OperationManager implements IOperationManager {
 
     if (operation.type.startsWith('github.')) {
       const ghClient = new GitHubClient({
-        host: input.host,
+        host: input?.host,
         auth,
       });
       return this.dispatchGitHubOperation<T>(operation.type, input, ghClient);

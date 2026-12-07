@@ -6,7 +6,7 @@ export class OperationSafetyChecker {
     confirmation: ConfirmationRequirement;
   } {
     const type = operation.type;
-    const input = operation.input as any;
+    const input = (operation.input as any) ?? {};
 
     // Destructive operations:
     // 1. Force push

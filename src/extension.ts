@@ -25,7 +25,12 @@ let startupCheckTimer: NodeJS.Timeout | undefined;
 let terminalAskpassService: TerminalAskpassService | undefined;
 const promptedRepos = new Set<string>();
 
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export interface GitAxisExtensionApi {
+  operationManager: OperationManager;
+  profileManager: ProfileManager;
+}
+
+export async function activate(context: vscode.ExtensionContext): Promise<GitAxisExtensionApi> {
   logger.info('Activating GitAxis extension...');
 
   // 1. Initialize Core Services
@@ -177,7 +182,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           : `$(warning) ${profileIcon} ${active.name}`;
         const warningTooltip = new vscode.MarkdownString(undefined, true);
         warningTooltip.supportThemeIcons = true;
-        warningTooltip.isTrusted = true;
         warningTooltip.appendMarkdown(`$(warning) **GitAxis Profile Mismatch**\n\n`);
         warningTooltip.appendMarkdown(`- **Active Profile:** ${active.name} (${active.git.email})\n`);
         if (folderRule) {
@@ -193,7 +197,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           : `${profileIcon} ${active.name}`;
         const normalTooltip = new vscode.MarkdownString(undefined, true);
         normalTooltip.supportThemeIcons = true;
-        normalTooltip.isTrusted = true;
         normalTooltip.appendMarkdown(`${profileIcon} **GitAxis Profile:** ${active.name}\n\n`);
         normalTooltip.appendMarkdown(`- **Email:** ${active.git.email}\n`);
         if (active.github?.username) {
@@ -397,11 +400,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       checkWorkspaceProfiles().catch(err => logger.error(`Workspace change check error: ${String(err)}`));
-      refreshAll();
+      refreshAll().catch(err => logger.error(`Workspace change refresh error: ${String(err)}`));
     })
   );
 
   logger.info('GitAxis extension activated successfully.');
+  return { operationManager, profileManager };
 }
 
 export function deactivate(): void {

@@ -298,6 +298,10 @@ export function registerProfileCommands(
           title: 'GitHub Host',
           prompt: 'Enter GitHub host (default: github.com)',
           value: 'github.com',
+          validateInput: value =>
+            !value.trim() || Validation.isValidHost(value.trim())
+              ? undefined
+              : 'Invalid GitHub host. Host must be a valid hostname (e.g. github.com or git.company.com).',
         });
         if (hostInput === undefined) return;
         if (hostInput.trim()) githubHost = hostInput.trim();
@@ -456,7 +460,7 @@ export function registerProfileCommands(
   // 4. Scan Accounts
   context.subscriptions.push(
     vscode.commands.registerCommand('gitaxis.scanAccounts', async () => {
-      vscode.window.withProgress(
+      await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
           title: 'GitAxis: Scanning system Git and GitHub configuration (read-only)...',

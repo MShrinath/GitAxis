@@ -9,6 +9,7 @@ import {
 } from './githubTypes';
 import { ResolvedAuthentication } from '../contracts';
 import { logger } from '../utils/logger';
+import { Validation } from '../utils/validation';
 
 const execFileAsync = promisify(execFile);
 
@@ -69,14 +70,15 @@ export class GitHubClient {
             logger.debug(`Response body was not JSON, retaining raw text: ${String(parseErr)}`);
           }
 
+          const safeMsg = Validation.sanitizeUrl(parsedMsg);
           if (response.status === 401) {
-            throw new Error(`GitHub API (401 Unauthorized): Bad credentials or expired token. ${parsedMsg}`);
+            throw new Error(`GitHub API (401 Unauthorized): Bad credentials or expired token. ${safeMsg}`);
           } else if (response.status === 403) {
-            throw new Error(`GitHub API (403 Forbidden): Access denied or rate limited. ${parsedMsg}`);
+            throw new Error(`GitHub API (403 Forbidden): Access denied or rate limited. ${safeMsg}`);
           } else if (response.status === 404) {
-            throw new Error(`GitHub API (404 Not Found): Resource not found or token missing required scopes. ${parsedMsg}`);
+            throw new Error(`GitHub API (404 Not Found): Resource not found or token missing required scopes. ${safeMsg}`);
           } else {
-            throw new Error(`GitHub API error (${response.status}): ${parsedMsg}`);
+            throw new Error(`GitHub API error (${response.status}): ${safeMsg}`);
           }
         }
 
@@ -137,7 +139,7 @@ export class GitHubClient {
         child.on('error', err => reject(err));
         child.on('close', code => {
           if (code === 0) resolve({ stdout: out, stderr: errOut });
-          else reject(new Error(errOut || `gh api failed with code ${code}`));
+          else reject(new Error(Validation.sanitizeUrl(errOut || `gh api failed with code ${code}`)));
         });
       });
 
@@ -168,8 +170,9 @@ export class GitHubClient {
 
   public async createRepository(name: string, description?: string, isPrivate: boolean = false, owner?: string): Promise<GitHubRepoSummary> {
     const authUser = this.auth?.username?.trim().toLowerCase();
-    const isOwnerSelf = !owner || (Boolean(authUser) && owner.trim().toLowerCase() === authUser);
-    const endpoint = isOwnerSelf ? '/user/repos' : `/orgs/${owner.trim()}/repos`;
+    const trimmedOwner = owner?.trim();
+    const isOwnerSelf = !trimmedOwner || (Boolean(authUser) && trimmedOwner.toLowerCase() === authUser);
+    const endpoint = isOwnerSelf ? '/user/repos' : `/orgs/${encodeURIComponent(trimmedOwner!)}/repos`;
     const r = await this.request<any>(endpoint, 'POST', {
       name,
       description,
