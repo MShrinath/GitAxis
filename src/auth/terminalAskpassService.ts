@@ -26,6 +26,7 @@ export class TerminalAskpassService {
   private port: number | undefined;
   private sessionToken: string | undefined;
   private wrapperPath: string | undefined;
+  private startPromise: Promise<void> | undefined;
   private disposed = false;
 
   private readonly nodePath: string;
@@ -52,6 +53,17 @@ export class TerminalAskpassService {
     if (this.disposed || this.server) {
       return;
     }
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+
+    this.startPromise = this.doStart().finally(() => {
+      this.startPromise = undefined;
+    });
+    return this.startPromise;
+  }
+
+  private async doStart(): Promise<void> {
 
     this.sessionToken = crypto.randomBytes(32).toString('hex');
     const wrapperPath = await this.ensureWrapperScript();
@@ -257,9 +269,13 @@ export class TerminalAskpassService {
     let body: { prompt?: unknown } | undefined;
     try {
       body = await this.readJsonBody(req);
-    } catch {
-      res.writeHead(413, { ...noStoreHeaders, Connection: 'close' });
-      res.end(() => req.destroy());
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Request body too large') {
+        res.writeHead(413, { ...noStoreHeaders, Connection: 'close' });
+      } else {
+        res.writeHead(400, noStoreHeaders);
+      }
+      res.end();
       return;
     }
 
@@ -301,10 +317,7 @@ export class TerminalAskpassService {
     }
 
     const activeHost = Platform.normalizeGitHubHost(auth.host || activeProfile.github?.host).toLowerCase();
-    const promptHost = activeHost.includes(':')
-      ? parsedPromptUrl.host.toLowerCase()
-      : parsedPromptUrl.hostname.toLowerCase();
-    if (promptHost !== activeHost) {
+    if (parsedPromptUrl.host.toLowerCase() !== activeHost) {
       res.writeHead(204, noStoreHeaders);
       res.end();
       return;

@@ -32,7 +32,7 @@ function postAskpass(
   headers: Record<string, string> = {},
   method = 'POST',
   reqPath = '/askpass'
-): Promise<{ statusCode: number; body: string }> {
+): Promise<{ statusCode: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -53,6 +53,7 @@ function postAskpass(
           resolve({
             statusCode: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString('utf8'),
+            headers: res.headers,
           });
         });
       }
@@ -96,6 +97,10 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
   });
 
   it('sets GIT_ASKPASS env vars only when active profile has a PAT token', async () => {
+    // syncWithActiveProfile() before start() is a no-op
+    await service.syncWithActiveProfile();
+    assert.strictEqual(envCollection.vars.size, 0);
+
     await service.start();
     assert.strictEqual(envCollection.vars.has('GIT_ASKPASS'), false);
 
@@ -200,10 +205,29 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
       assert.strictEqual(badRes.statusCode, 400);
     }
 
-    // Oversized body (> 8192 bytes) -> 413
+    // Exact MAX_BODY_BYTES (8192) succeeds; 8193 returns 413
+    const exactPrefix = '{"prompt":"Username for \'https://git.corp.example.com\': ';
+    const exactSuffix = '"}';
+    const exactMaxBody = exactPrefix + 'a'.repeat(8192 - Buffer.byteLength(exactPrefix + exactSuffix, 'utf8')) + exactSuffix;
+    assert.strictEqual(Buffer.byteLength(exactMaxBody, 'utf8'), 8192);
+    const atLimit = await postAskpass(port, exactMaxBody, { 'X-GitAxis-Token': token });
+    assert.strictEqual(atLimit.statusCode, 200);
+    assert.strictEqual(atLimit.body, 'workuser');
+
+    const oneOverBody = exactPrefix + 'a'.repeat(8193 - Buffer.byteLength(exactPrefix + exactSuffix, 'utf8')) + exactSuffix;
+    assert.strictEqual(Buffer.byteLength(oneOverBody, 'utf8'), 8193);
+    const oneOver = await postAskpass(port, oneOverBody, { 'X-GitAxis-Token': token });
+    assert.strictEqual(oneOver.statusCode, 413);
+    assert.strictEqual(oneOver.headers['cache-control'], 'no-store');
+
+    // Oversized body (> 8192 bytes, including multi-chunk > 64KB) -> 413 without ECONNRESET
     const oversizedBody = JSON.stringify({ prompt: `Password for 'https://git.corp.example.com': ${'a'.repeat(9000)}` });
     const tooLarge = await postAskpass(port, oversizedBody, { 'X-GitAxis-Token': token });
     assert.strictEqual(tooLarge.statusCode, 413);
+
+    const multiChunkOversized = JSON.stringify({ prompt: `Password for 'https://git.corp.example.com': ${'a'.repeat(300000)}` });
+    const tooLargeMultiChunk = await postAskpass(port, multiChunkOversized, { 'X-GitAxis-Token': token });
+    assert.strictEqual(tooLargeMultiChunk.statusCode, 413);
 
     // Non-HTTP prompt (e.g. SSH passphrase) -> 204
     const sshPrompt = await postAskpass(
@@ -238,22 +262,42 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
     assert.strictEqual(otherHost.statusCode, 204);
     assert.strictEqual(otherHost.body, '');
 
-    // Matching host username & password
+    // Mismatched non-default port on active host -> 204
+    const otherPortOnActiveHost = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://git.corp.example.com:8443': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(otherPortOnActiveHost.statusCode, 204);
+    assert.strictEqual(otherPortOnActiveHost.body, '');
+
+    // Matching host username & password (including security headers, whitespace/case, and word boundary)
     const userRes = await postAskpass(
       port,
-      JSON.stringify({ prompt: "Username for 'https://git.corp.example.com': " }),
+      JSON.stringify({ prompt: "  username for 'https://git.corp.example.com': " }),
       { 'X-GitAxis-Token': token }
     );
     assert.strictEqual(userRes.statusCode, 200);
     assert.strictEqual(userRes.body, 'workuser');
+    assert.strictEqual(userRes.headers['cache-control'], 'no-store');
+    assert.strictEqual(userRes.headers['content-type'], 'text/plain; charset=utf-8');
 
     const passRes = await postAskpass(
       port,
-      JSON.stringify({ prompt: "Password for 'https://workuser@git.corp.example.com': " }),
+      JSON.stringify({ prompt: "PASSWORD for 'https://workuser@git.corp.example.com': " }),
       { 'X-GitAxis-Token': token }
     );
     assert.strictEqual(passRes.statusCode, 200);
     assert.strictEqual(passRes.body, 'ghp_enterpriseSecretToken987654');
+    assert.strictEqual(passRes.headers['cache-control'], 'no-store');
+
+    const boundaryRes = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Username2 for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(boundaryRes.statusCode, 204);
+    assert.strictEqual(boundaryRes.headers['cache-control'], 'no-store');
   });
 
   it('dynamically serves updated active profile credentials and stops serving when switched to non-PAT', async () => {
@@ -412,6 +456,33 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
 
     assert.strictEqual(service.getPort(), undefined);
     assert.strictEqual(envCollection.vars.size, 0);
+  });
+
+  it('deduplicates concurrent start() calls without leaking a second server', async () => {
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'Concurrent PAT',
+        git: { name: 'Concurrent Dev', email: 'concurrent@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'mshrnth' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_concurrentToken123'
+    );
+    await profileStore.setActive(patProfile.id);
+
+    const portReplaceValues: string[] = [];
+    const origReplace = envCollection.replace.bind(envCollection);
+    envCollection.replace = (variable: string, value: string) => {
+      if (variable === 'GITAXIS_ASKPASS_PORT') {
+        portReplaceValues.push(value);
+      }
+      origReplace(variable, value);
+    };
+
+    await Promise.all([service.start(), service.start()]);
+    assert.strictEqual(portReplaceValues.length, 1);
+    assert.strictEqual(portReplaceValues[0], String(service.getPort()));
   });
 
   it('handles lifecycle idempotency, token deletion, CRLF sanitization, and win32 wrapper escaping', async () => {
