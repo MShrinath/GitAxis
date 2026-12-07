@@ -54,7 +54,12 @@ export class TerminalAskpassService {
     }
 
     this.sessionToken = crypto.randomBytes(32).toString('hex');
-    this.wrapperPath = await this.ensureWrapperScript();
+    const wrapperPath = await this.ensureWrapperScript();
+    if (this.disposed) {
+      this.sessionToken = undefined;
+      return;
+    }
+    this.wrapperPath = wrapperPath;
 
     const server = http.createServer((req, res) => {
       this.handleRequest(req, res).catch(err => {
@@ -70,8 +75,14 @@ export class TerminalAskpassService {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
         server.removeListener('error', reject);
+        if (this.disposed) {
+          server.close();
+          resolve();
+          return;
+        }
         const addr = server.address() as net.AddressInfo | null;
         if (!addr || typeof addr.port !== 'number') {
+          server.close();
           reject(new Error('Failed to bind terminal askpass loopback server'));
           return;
         }
@@ -80,6 +91,10 @@ export class TerminalAskpassService {
         resolve();
       });
     });
+
+    if (this.disposed) {
+      return;
+    }
 
     await this.syncWithActiveProfile();
   }
@@ -184,11 +199,16 @@ export class TerminalAskpassService {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let totalBytes = 0;
+      let settled = false;
 
       req.on('data', (chunk: Buffer) => {
+        if (settled) {
+          return;
+        }
         totalBytes += chunk.length;
         if (totalBytes > MAX_BODY_BYTES) {
-          req.destroy();
+          settled = true;
+          req.pause();
           reject(new Error('Request body too large'));
           return;
         }
@@ -196,6 +216,10 @@ export class TerminalAskpassService {
       });
 
       req.on('end', () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         try {
           const raw = Buffer.concat(chunks).toString('utf8');
           const parsed = raw ? JSON.parse(raw) : {};
@@ -205,7 +229,13 @@ export class TerminalAskpassService {
         }
       });
 
-      req.on('error', reject);
+      req.on('error', err => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(err);
+      });
     });
   }
 
@@ -228,8 +258,8 @@ export class TerminalAskpassService {
     try {
       body = await this.readJsonBody(req);
     } catch {
-      res.writeHead(413, noStoreHeaders);
-      res.end();
+      res.writeHead(413, { ...noStoreHeaders, Connection: 'close' });
+      res.end(() => req.destroy());
       return;
     }
 
@@ -249,7 +279,7 @@ export class TerminalAskpassService {
 
     let parsedPromptUrl: URL;
     try {
-      parsedPromptUrl = new URL(urlMatch[0]);
+      parsedPromptUrl = new URL(urlMatch[0].replace(/:+$/, ''));
     } catch {
       res.writeHead(204, noStoreHeaders);
       res.end();

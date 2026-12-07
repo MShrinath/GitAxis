@@ -173,9 +173,37 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
     );
     assert.strictEqual(wrongToken.statusCode, 401);
 
+    const sameLengthWrongToken = token.slice(0, -1) + (token.endsWith('0') ? '1' : '0');
+    const sameLenRes = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': sameLengthWrongToken }
+    );
+    assert.strictEqual(sameLenRes.statusCode, 401);
+
     // Wrong method/path -> 404
     const wrongMethod = await postAskpass(port, '', { 'X-GitAxis-Token': token }, 'GET', '/askpass');
     assert.strictEqual(wrongMethod.statusCode, 404);
+
+    const wrongPath = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': token },
+      'POST',
+      '/other'
+    );
+    assert.strictEqual(wrongPath.statusCode, 404);
+
+    // Malformed / invalid JSON body -> 400
+    for (const badBody of ['{', '{}', JSON.stringify({ prompt: 123 })]) {
+      const badRes = await postAskpass(port, badBody, { 'X-GitAxis-Token': token });
+      assert.strictEqual(badRes.statusCode, 400);
+    }
+
+    // Oversized body (> 8192 bytes) -> 413
+    const oversizedBody = JSON.stringify({ prompt: `Password for 'https://git.corp.example.com': ${'a'.repeat(9000)}` });
+    const tooLarge = await postAskpass(port, oversizedBody, { 'X-GitAxis-Token': token });
+    assert.strictEqual(tooLarge.statusCode, 413);
 
     // Non-HTTP prompt (e.g. SSH passphrase) -> 204
     const sshPrompt = await postAskpass(
@@ -185,6 +213,21 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
     );
     assert.strictEqual(sshPrompt.statusCode, 204);
     assert.strictEqual(sshPrompt.body, '');
+
+    // Malformed URL or unrecognized prompt type -> 204
+    const badUrlPrompt = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://[::1': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(badUrlPrompt.statusCode, 204);
+
+    const unknownPrompt = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Passcode for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(unknownPrompt.statusCode, 204);
 
     // Mismatched host -> 204 (does not leak PAT to github.com when active host is git.corp.example.com)
     const otherHost = await postAskpass(
@@ -332,6 +375,118 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
     await assert.rejects(async () => {
       await runWrapper("Password for 'https://gitlab.com': ");
     });
+
+    // Helper must reject missing/malformed env vars (including trailing non-digits like `${port}abc`)
+    for (const badEnv of [
+      { ...process.env, GITAXIS_ASKPASS_TOKEN: token },
+      { ...process.env, GITAXIS_ASKPASS_PORT: port },
+      { ...process.env, GITAXIS_ASKPASS_PORT: `${port}abc`, GITAXIS_ASKPASS_TOKEN: token },
+      { ...process.env, GITAXIS_ASKPASS_PORT: '0', GITAXIS_ASKPASS_TOKEN: token },
+      { ...process.env, GITAXIS_ASKPASS_PORT: '65536', GITAXIS_ASKPASS_TOKEN: token },
+    ]) {
+      await assert.rejects(async () => {
+        await execFileAsync(process.execPath, [askpassJsPath, "Password for 'https://github.com': "], {
+          env: badEnv,
+          windowsHide: true,
+        });
+      });
+    }
+  });
+
+  it('does not leak server or env vars if disposed while start() is in flight', async () => {
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'Race PAT',
+        git: { name: 'Race Dev', email: 'race@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'mshrnth' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_raceToken123456'
+    );
+    await profileStore.setActive(patProfile.id);
+
+    const startPromise = service.start();
+    service.dispose();
+    await startPromise;
+
+    assert.strictEqual(service.getPort(), undefined);
+    assert.strictEqual(envCollection.vars.size, 0);
+  });
+
+  it('handles lifecycle idempotency, token deletion, CRLF sanitization, and win32 wrapper escaping', async () => {
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'Lifecycle PAT',
+        git: { name: 'Life Dev', email: 'life@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'user\r\nname' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_token\r\nClean'
+    );
+    await profileStore.setActive(patProfile.id);
+
+    await service.start();
+    const firstPort = service.getPort()!;
+    const firstToken = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+
+    // Second start() is a no-op
+    await service.start();
+    assert.strictEqual(service.getPort(), firstPort);
+    assert.strictEqual(envCollection.vars.get('GITAXIS_ASKPASS_TOKEN'), firstToken);
+
+    // Strips CR/LF from username & password
+    const userRes = await postAskpass(
+      firstPort,
+      JSON.stringify({ prompt: "Username for 'https://github.com': " }),
+      { 'X-GitAxis-Token': firstToken }
+    );
+    assert.strictEqual(userRes.statusCode, 200);
+    assert.strictEqual(userRes.body, 'username');
+
+    const passRes = await postAskpass(
+      firstPort,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': firstToken }
+    );
+    assert.strictEqual(passRes.statusCode, 200);
+    assert.strictEqual(passRes.body, 'ghp_tokenClean');
+
+    // Deleted token after start -> 204
+    await secretStore.deleteAllForProfile(patProfile.id);
+    const deletedRes = await postAskpass(
+      firstPort,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': firstToken }
+    );
+    assert.strictEqual(deletedRes.statusCode, 204);
+
+    // dispose() clears env vars, is idempotent, and blocks subsequent start/sync
+    service.dispose();
+    service.dispose();
+    assert.strictEqual(service.getPort(), undefined);
+    assert.strictEqual(envCollection.vars.size, 0);
+    await service.start();
+    await service.syncWithActiveProfile();
+    assert.strictEqual(service.getPort(), undefined);
+    assert.strictEqual(envCollection.vars.size, 0);
+
+    // win32 wrapper escapes % and strips "
+    const winDir = path.join(tempDir, 'win-wrapper');
+    const winService = new TerminalAskpassService(profileManager, new MockEnvCollection(), {
+      storageDir: winDir,
+      askpassJsPath: 'C:\\Program Files\\GitAxis\\dist\\askpass.js',
+      nodePath: 'C:\\Program Files\\%NODE%\\"node".exe',
+      platform: 'win32',
+    });
+    try {
+      await winService.start();
+      const cmdContent = await fs.promises.readFile(winService.getWrapperPath()!, 'utf8');
+      assert.ok(cmdContent.includes('"C:\\Program Files\\%%NODE%%\\node.exe" "C:\\Program Files\\GitAxis\\dist\\askpass.js" "%~1"'));
+    } finally {
+      winService.dispose();
+    }
   });
 
   it('generates valid POSIX shell wrapper with escaped paths', async () => {
@@ -411,6 +566,31 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
 
       const expectedBasic = `Basic ${Buffer.from('mshrnth:ghp_realGitSubprocessToken999', 'utf8').toString('base64')}`;
       assert.strictEqual(capturedAuthHeader, expectedBasic);
+
+      // Unquoted prompt with trailing colon on host:port URL must still match, and mismatched port/host must return 204
+      const askPort = service.getPort()!;
+      const askToken = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+      const unquotedRes = await postAskpass(
+        askPort,
+        JSON.stringify({ prompt: `Password for http://127.0.0.1:${gitPort}:` }),
+        { 'X-GitAxis-Token': askToken }
+      );
+      assert.strictEqual(unquotedRes.statusCode, 200);
+      assert.strictEqual(unquotedRes.body, 'ghp_realGitSubprocessToken999');
+
+      const wrongPortRes = await postAskpass(
+        askPort,
+        JSON.stringify({ prompt: `Password for 'http://127.0.0.1:${gitPort + 1}': ` }),
+        { 'X-GitAxis-Token': askToken }
+      );
+      assert.strictEqual(wrongPortRes.statusCode, 204);
+
+      const noPortRes = await postAskpass(
+        askPort,
+        JSON.stringify({ prompt: "Password for 'http://127.0.0.1': " }),
+        { 'X-GitAxis-Token': askToken }
+      );
+      assert.strictEqual(noPortRes.statusCode, 204);
     } finally {
       mockGitServer.close();
     }

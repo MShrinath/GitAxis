@@ -12,7 +12,7 @@ function main(): void {
     fail();
   }
 
-  const port = Number.parseInt(portRaw, 10);
+  const port = Number(portRaw);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     fail();
   }
