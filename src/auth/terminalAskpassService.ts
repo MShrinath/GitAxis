@@ -145,7 +145,7 @@ export class TerminalAskpassService {
       const content = [
         '@echo off',
         'set ELECTRON_RUN_AS_NODE=1',
-        `"${escapeCmd(this.nodePath)}" "${escapeCmd(this.options.askpassJsPath)}" %1`,
+        `"${escapeCmd(this.nodePath)}" "${escapeCmd(this.options.askpassJsPath)}" "%~1"`,
         '',
       ].join('\r\n');
       await fs.promises.writeFile(cmdPath, content, { encoding: 'utf8' });
@@ -247,9 +247,9 @@ export class TerminalAskpassService {
       return;
     }
 
-    let promptHost: string;
+    let parsedPromptUrl: URL;
     try {
-      promptHost = new URL(urlMatch[0]).hostname.toLowerCase();
+      parsedPromptUrl = new URL(urlMatch[0]);
     } catch {
       res.writeHead(204, noStoreHeaders);
       res.end();
@@ -271,6 +271,9 @@ export class TerminalAskpassService {
     }
 
     const activeHost = Platform.normalizeGitHubHost(auth.host || activeProfile.github?.host).toLowerCase();
+    const promptHost = activeHost.includes(':')
+      ? parsedPromptUrl.host.toLowerCase()
+      : parsedPromptUrl.hostname.toLowerCase();
     if (promptHost !== activeHost) {
       res.writeHead(204, noStoreHeaders);
       res.end();

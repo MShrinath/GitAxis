@@ -40,6 +40,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // Terminal GIT_ASKPASS integration for raw git commands in integrated terminals
   const askpassJsPath = vscode.Uri.joinPath(context.extensionUri, 'dist', 'askpass.js').fsPath;
+  context.environmentVariableCollection.persistent = false;
   context.environmentVariableCollection.description =
     'Provides active GitAxis PAT credentials for Git HTTPS operations in integrated terminals.';
   terminalAskpassService = new TerminalAskpassService(profileManager, context.environmentVariableCollection, {

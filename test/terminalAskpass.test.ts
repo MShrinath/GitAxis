@@ -354,4 +354,65 @@ describe('Terminal GIT_ASKPASS Integration Suite', () => {
       posixService.dispose();
     }
   });
+
+  it('authenticates real git subprocess over HTTP using GIT_ASKPASS and host:port matching', async function () {
+    if (!fs.existsSync(askpassJsPath)) {
+      this.skip();
+      return;
+    }
+
+    let capturedAuthHeader: string | undefined;
+    const mockGitServer = http.createServer((req, res) => {
+      if (!req.headers.authorization) {
+        res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="GitAxisTest"' });
+        res.end();
+        return;
+      }
+      capturedAuthHeader = req.headers.authorization;
+      res.writeHead(200, { 'Content-Type': 'application/x-git-upload-pack-advertisement' });
+      res.end('001e# service=git-upload-pack\n00000000');
+    });
+
+    await new Promise<void>(resolve => mockGitServer.listen(0, '127.0.0.1', resolve));
+    const gitPort = (mockGitServer.address() as { port: number }).port;
+
+    try {
+      const patProfile = await profileManager.createProfile(
+        {
+          name: 'Local Git Server PAT',
+          git: { name: 'Local Dev', email: 'local@example.com', scope: 'local' },
+          github: { host: `127.0.0.1:${gitPort}`, username: 'mshrnth' },
+          authentication: { type: 'pat' },
+          source: 'manual',
+        },
+        'ghp_realGitSubprocessToken999'
+      );
+      await profileStore.setActive(patProfile.id);
+      await service.start();
+
+      const wrapperPath = envCollection.vars.get('GIT_ASKPASS')!;
+      const port = envCollection.vars.get('GITAXIS_ASKPASS_PORT')!;
+      const token = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+
+      await execFileAsync(
+        'git',
+        ['-c', 'credential.helper=', 'ls-remote', `http://127.0.0.1:${gitPort}/mshrnth/repo.git`],
+        {
+          env: {
+            ...process.env,
+            GIT_ASKPASS: wrapperPath,
+            GITAXIS_ASKPASS_PORT: port,
+            GITAXIS_ASKPASS_TOKEN: token,
+            GIT_TERMINAL_PROMPT: '0',
+          },
+          windowsHide: true,
+        }
+      );
+
+      const expectedBasic = `Basic ${Buffer.from('mshrnth:ghp_realGitSubprocessToken999', 'utf8').toString('base64')}`;
+      assert.strictEqual(capturedAuthHeader, expectedBasic);
+    } finally {
+      mockGitServer.close();
+    }
+  });
 });
