@@ -1,0 +1,357 @@
+import * as assert from 'assert';
+import { execFile } from 'child_process';
+import * as fs from 'fs';
+import * as http from 'http';
+import * as os from 'os';
+import * as path from 'path';
+import { promisify } from 'util';
+import { AuthManager } from '../src/auth/authManager';
+import { SecretStore } from '../src/auth/secretStore';
+import { TerminalAskpassService, TerminalEnvCollection } from '../src/auth/terminalAskpassService';
+import { GitClient } from '../src/git/gitClient';
+import { ProfileManager } from '../src/profiles/profileManager';
+import { InMemoryMemento, PersistentProfileStore } from '../src/profiles/profileStore';
+
+const execFileAsync = promisify(execFile);
+
+class MockEnvCollection implements TerminalEnvCollection {
+  public readonly vars = new Map<string, string>();
+
+  public replace(variable: string, value: string): void {
+    this.vars.set(variable, value);
+  }
+
+  public delete(variable: string): void {
+    this.vars.delete(variable);
+  }
+}
+
+function postAskpass(
+  port: number,
+  body: string,
+  headers: Record<string, string> = {},
+  method = 'POST',
+  reqPath = '/askpass'
+): Promise<{ statusCode: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: reqPath,
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body, 'utf8'),
+          ...headers,
+        },
+      },
+      res => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+describe('Terminal GIT_ASKPASS Integration Suite', () => {
+  let tempDir: string;
+  let secretStore: SecretStore;
+  let profileStore: PersistentProfileStore;
+  let authManager: AuthManager;
+  let gitClient: GitClient;
+  let profileManager: ProfileManager;
+  let envCollection: MockEnvCollection;
+  let service: TerminalAskpassService;
+
+  const askpassJsPath = path.resolve(__dirname, '..', 'dist', 'askpass.js');
+
+  beforeEach(async () => {
+    tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'gitaxis-askpass-test-'));
+    secretStore = new SecretStore();
+    profileStore = new PersistentProfileStore(new InMemoryMemento());
+    authManager = new AuthManager(secretStore);
+    gitClient = new GitClient('git');
+    profileManager = new ProfileManager(profileStore, authManager, gitClient);
+    envCollection = new MockEnvCollection();
+    service = new TerminalAskpassService(profileManager, envCollection, {
+      storageDir: tempDir,
+      askpassJsPath,
+      nodePath: process.execPath,
+    });
+  });
+
+  afterEach(async () => {
+    service.dispose();
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it('sets GIT_ASKPASS env vars only when active profile has a PAT token', async () => {
+    await service.start();
+    assert.strictEqual(envCollection.vars.has('GIT_ASKPASS'), false);
+
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'Personal PAT',
+        git: { name: 'Dev User', email: 'dev@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'mshrnth' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_testTokenAlpha1234567890'
+    );
+    await profileStore.setActive(patProfile.id);
+    await service.syncWithActiveProfile();
+
+    assert.strictEqual(envCollection.vars.get('GIT_ASKPASS'), service.getWrapperPath());
+    assert.strictEqual(envCollection.vars.get('GITAXIS_ASKPASS_PORT'), String(service.getPort()));
+    assert.ok(envCollection.vars.get('GITAXIS_ASKPASS_TOKEN'));
+
+    // Switching to non-PAT profile clears env vars
+    const noneProfile = await profileManager.createProfile({
+      name: 'No Auth',
+      git: { name: 'Dev User', email: 'dev@example.com', scope: 'local' },
+      authentication: { type: 'none' },
+      source: 'manual',
+    });
+    await profileStore.setActive(noneProfile.id);
+    await service.syncWithActiveProfile();
+
+    assert.strictEqual(envCollection.vars.has('GIT_ASKPASS'), false);
+    assert.strictEqual(envCollection.vars.has('GITAXIS_ASKPASS_PORT'), false);
+    assert.strictEqual(envCollection.vars.has('GITAXIS_ASKPASS_TOKEN'), false);
+  });
+
+  it('does not set GIT_ASKPASS when PAT profile has no stored token', async () => {
+    const emptyPat = await profileManager.createProfile({
+      name: 'Empty PAT',
+      git: { name: 'Dev User', email: 'dev@example.com', scope: 'local' },
+      github: { host: 'github.com', username: 'mshrnth' },
+      authentication: { type: 'pat' },
+      source: 'manual',
+    });
+    await profileStore.setActive(emptyPat.id);
+
+    await service.start();
+    assert.strictEqual(envCollection.vars.has('GIT_ASKPASS'), false);
+  });
+
+  it('enforces token authentication, host matching, and prompt classification', async () => {
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'Work PAT',
+        git: { name: 'Work Dev', email: 'work@corp.com', scope: 'local' },
+        github: { host: 'git.corp.example.com', username: 'workuser' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_enterpriseSecretToken987654'
+    );
+    await profileStore.setActive(patProfile.id);
+    await service.start();
+
+    const port = service.getPort()!;
+    const token = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+
+    // Missing or wrong token -> 401
+    const unauth = await postAskpass(port, JSON.stringify({ prompt: "Password for 'https://git.corp.example.com': " }));
+    assert.strictEqual(unauth.statusCode, 401);
+
+    const wrongToken = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': 'wrong-token' }
+    );
+    assert.strictEqual(wrongToken.statusCode, 401);
+
+    // Wrong method/path -> 404
+    const wrongMethod = await postAskpass(port, '', { 'X-GitAxis-Token': token }, 'GET', '/askpass');
+    assert.strictEqual(wrongMethod.statusCode, 404);
+
+    // Non-HTTP prompt (e.g. SSH passphrase) -> 204
+    const sshPrompt = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Enter passphrase for key '/home/dev/.ssh/id_ed25519': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(sshPrompt.statusCode, 204);
+    assert.strictEqual(sshPrompt.body, '');
+
+    // Mismatched host -> 204 (does not leak PAT to github.com when active host is git.corp.example.com)
+    const otherHost = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(otherHost.statusCode, 204);
+    assert.strictEqual(otherHost.body, '');
+
+    // Matching host username & password
+    const userRes = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Username for 'https://git.corp.example.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(userRes.statusCode, 200);
+    assert.strictEqual(userRes.body, 'workuser');
+
+    const passRes = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://workuser@git.corp.example.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(passRes.statusCode, 200);
+    assert.strictEqual(passRes.body, 'ghp_enterpriseSecretToken987654');
+  });
+
+  it('dynamically serves updated active profile credentials and stops serving when switched to non-PAT', async () => {
+    const p1 = await profileManager.createProfile(
+      {
+        name: 'PAT 1',
+        git: { name: 'One', email: 'one@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'userone' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_tokenOne111111111111111'
+    );
+    const p2 = await profileManager.createProfile(
+      {
+        name: 'PAT 2',
+        git: { name: 'Two', email: 'two@example.com', scope: 'local' },
+        github: { host: 'github.com', username: '' }, // empty github username -> falls back to x-access-token
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_tokenTwo222222222222222'
+    );
+    const p3 = await profileManager.createProfile({
+      name: 'SSH 3',
+      git: { name: 'Three', email: 'three@example.com', scope: 'local' },
+      authentication: { type: 'ssh' },
+      source: 'manual',
+    });
+
+    await profileStore.setActive(p1.id);
+    await service.start();
+    const port = service.getPort()!;
+    const token = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+
+    let res = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.body, 'ghp_tokenOne111111111111111');
+
+    // Switch to PAT 2
+    await profileStore.setActive(p2.id);
+    await service.syncWithActiveProfile();
+
+    const userRes = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Username for 'https://github.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(userRes.statusCode, 200);
+    assert.strictEqual(userRes.body, 'x-access-token');
+
+    res = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.body, 'ghp_tokenTwo222222222222222');
+
+    // Switch to SSH 3 -> server returns 204 even if old terminal still calls it
+    await profileStore.setActive(p3.id);
+    await service.syncWithActiveProfile();
+
+    res = await postAskpass(
+      port,
+      JSON.stringify({ prompt: "Password for 'https://github.com': " }),
+      { 'X-GitAxis-Token': token }
+    );
+    assert.strictEqual(res.statusCode, 204);
+  });
+
+  it('executes wrapper script + dist/askpass.js end-to-end as git GIT_ASKPASS subprocess', async function () {
+    if (!fs.existsSync(askpassJsPath)) {
+      this.skip();
+      return;
+    }
+
+    const patProfile = await profileManager.createProfile(
+      {
+        name: 'E2E PAT',
+        git: { name: 'E2E Dev', email: 'e2e@example.com', scope: 'local' },
+        github: { host: 'github.com', username: 'mshrnth' },
+        authentication: { type: 'pat' },
+        source: 'manual',
+      },
+      'ghp_e2eSubprocessToken55555'
+    );
+    await profileStore.setActive(patProfile.id);
+    await service.start();
+
+    const wrapperPath = envCollection.vars.get('GIT_ASKPASS')!;
+    const port = envCollection.vars.get('GITAXIS_ASKPASS_PORT')!;
+    const token = envCollection.vars.get('GITAXIS_ASKPASS_TOKEN')!;
+
+    const childEnv = {
+      ...process.env,
+      GITAXIS_ASKPASS_PORT: port,
+      GITAXIS_ASKPASS_TOKEN: token,
+    };
+
+    const runWrapper = async (prompt: string) => {
+      if (process.platform === 'win32') {
+        return execFileAsync('cmd.exe', ['/c', wrapperPath, prompt], { env: childEnv, windowsHide: true });
+      }
+      return execFileAsync(wrapperPath, [prompt], { env: childEnv });
+    };
+
+    const userOut = await runWrapper("Username for 'https://github.com': ");
+    assert.strictEqual(userOut.stdout.trim(), 'mshrnth');
+
+    const passOut = await runWrapper("Password for 'https://mshrnth@github.com': ");
+    assert.strictEqual(passOut.stdout.trim(), 'ghp_e2eSubprocessToken55555');
+
+    // Mismatched host must exit non-zero with empty stdout so Git falls back
+    await assert.rejects(async () => {
+      await runWrapper("Password for 'https://gitlab.com': ");
+    });
+  });
+
+  it('generates valid POSIX shell wrapper with escaped paths', async () => {
+    const posixDir = path.join(tempDir, "dir with 'quotes' and spaces");
+    const posixService = new TerminalAskpassService(profileManager, new MockEnvCollection(), {
+      storageDir: posixDir,
+      askpassJsPath: '/opt/vscode/extensions/gitaxis/dist/askpass.js',
+      nodePath: "/usr/local/bin/node'test",
+      platform: 'linux',
+    });
+
+    try {
+      await posixService.start();
+      const wrapperPath = posixService.getWrapperPath()!;
+      assert.strictEqual(path.basename(wrapperPath), 'gitaxis-askpass.sh');
+      const content = await fs.promises.readFile(wrapperPath, 'utf8');
+      assert.ok(content.startsWith('#!/bin/sh\n'));
+      assert.ok(content.includes("ELECTRON_RUN_AS_NODE=1 exec '/usr/local/bin/node'\\''test' '/opt/vscode/extensions/gitaxis/dist/askpass.js' \"$1\""));
+    } finally {
+      posixService.dispose();
+    }
+  });
+});

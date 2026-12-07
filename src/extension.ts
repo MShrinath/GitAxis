@@ -13,6 +13,7 @@ import { registerProfileCommands } from './commands/profiles';
 import { registerGitHubCommands } from './commands/github';
 import { ExtraheaderMigration } from './migrations/extraheaderMigration';
 import { AccountVerifier } from './auth/accountVerifier';
+import { TerminalAskpassService } from './auth/terminalAskpassService';
 import { GitRepository } from './contracts';
 import { classifyProfile } from './profiles/profileMatcher';
 import { logger } from './utils/logger';
@@ -21,6 +22,7 @@ import { getWorkspaceRepoPath } from './utils/workspace';
 let statusBarItem: vscode.StatusBarItem;
 let activeEditorDebounceTimer: NodeJS.Timeout | undefined;
 let startupCheckTimer: NodeJS.Timeout | undefined;
+let terminalAskpassService: TerminalAskpassService | undefined;
 const promptedRepos = new Set<string>();
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -35,6 +37,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const repoDiscovery = new RepositoryDiscovery(gitClient);
   const systemDiscovery = new SystemDiscovery(gitClient);
   const accountVerifier = new AccountVerifier(secretStore, gitClient);
+
+  // Terminal GIT_ASKPASS integration for raw git commands in integrated terminals
+  const askpassJsPath = vscode.Uri.joinPath(context.extensionUri, 'dist', 'askpass.js').fsPath;
+  context.environmentVariableCollection.description =
+    'Provides active GitAxis PAT credentials for Git HTTPS operations in integrated terminals.';
+  terminalAskpassService = new TerminalAskpassService(profileManager, context.environmentVariableCollection, {
+    storageDir: context.globalStorageUri.fsPath,
+    askpassJsPath,
+  });
+  context.subscriptions.push(terminalAskpassService);
+  await terminalAskpassService.start().catch(err => {
+    logger.warn(`Failed to start terminal askpass service: ${String(err)}`);
+  });
 
   // Security migration: clean leftover plaintext extraheaders from repo configs
   const workspacePaths = vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) || [];
@@ -205,6 +220,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const refreshAll = async () => {
     repoDiscovery.clearCache();
+    await terminalAskpassService?.syncWithActiveProfile();
     await updateStatusBar();
     if (sidebarProvider) {
       await sidebarProvider.refresh();
@@ -396,5 +412,9 @@ export function deactivate(): void {
   if (activeEditorDebounceTimer) {
     clearTimeout(activeEditorDebounceTimer);
     activeEditorDebounceTimer = undefined;
+  }
+  if (terminalAskpassService) {
+    terminalAskpassService.dispose();
+    terminalAskpassService = undefined;
   }
 }
