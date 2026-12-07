@@ -632,4 +632,71 @@ describe('Audit Remediation Round 2 Suite', () => {
       }
     });
   });
+
+  describe('Round 2 Review Fixes: Platform.resolveSshCommand & same-target PAT switch', () => {
+    it('should handle uppercase SSH, multiple spaces, and -oIdentitiesOnly=yes in Platform.resolveSshCommand', () => {
+      assert.strictEqual(
+        Platform.resolveSshCommand('SSH -i /path/to/key'),
+        'SSH -i /path/to/key -o IdentitiesOnly=yes'
+      );
+      assert.strictEqual(
+        Platform.resolveSshCommand('ssh  -i /path/to/key'),
+        'ssh  -i /path/to/key -o IdentitiesOnly=yes'
+      );
+      assert.strictEqual(
+        Platform.resolveSshCommand('ssh -i /path/to/key -oIdentitiesOnly=yes'),
+        'ssh -i /path/to/key -oIdentitiesOnly=yes'
+      );
+    });
+
+    it('should not reject newly approved PAT credential when switching between two PAT profiles for the same host and username', async () => {
+      const store = new PersistentProfileStore(new InMemoryMemento());
+      const secretStore = new SecretStore();
+      const authManager = new AuthManager(secretStore);
+      const calls: string[] = [];
+
+      const mockGit = {
+        resolveRepositoryRoot: async (p?: string) => p,
+        setLocalConfig: async () => {},
+        setGlobalConfig: async () => {},
+        unsetLocalConfig: async () => {},
+        unsetGlobalConfig: async () => {},
+        getCredentialHelperForUrl: async () => 'manager',
+        getSystemCredentialHelper: async () => 'manager',
+        approveCredential: async () => {
+          calls.push('approve');
+        },
+        rejectCredential: async () => {
+          calls.push('reject');
+        },
+        getRemotes: async () => [],
+      } as any;
+
+      const pm = new ProfileManager(store, authManager, mockGit);
+      const p1 = await pm.createProfile(
+        {
+          name: 'PAT One',
+          git: { name: 'Alice', email: 'alice@example.com', scope: 'local' },
+          github: { host: 'github.com', username: 'alice' },
+          authentication: { type: 'pat', source: 'vs-code-secret-storage' },
+        },
+        'ghp_token_one_1234567890'
+      );
+      const p2 = await pm.createProfile(
+        {
+          name: 'PAT Two',
+          git: { name: 'Alice', email: 'alice@example.com', scope: 'local' },
+          github: { host: 'github.com', username: 'alice' },
+          authentication: { type: 'pat', source: 'vs-code-secret-storage' },
+        },
+        'ghp_token_two_1234567890'
+      );
+
+      await pm.switchProfile(p1.id, 'C:/repos/demo');
+      calls.length = 0;
+
+      await pm.switchProfile(p2.id, 'C:/repos/demo');
+      assert.deepStrictEqual(calls, ['approve']);
+    });
+  });
 });

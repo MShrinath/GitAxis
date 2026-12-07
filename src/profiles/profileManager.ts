@@ -193,7 +193,18 @@ export class ProfileManager {
 
     const current = await this.store.getActive();
     if (current && current.id !== id) {
-      await this.rejectPatCredential(current, repoRoot);
+      const currentUsername = current.github?.username?.trim().toLowerCase();
+      const nextUsername = profile.github?.username?.trim().toLowerCase();
+      const samePatTarget =
+        profile.authentication?.type === 'pat' &&
+        current.authentication?.type === 'pat' &&
+        Boolean(currentUsername) &&
+        currentUsername === nextUsername &&
+        Platform.normalizeGitHubHost(current.github?.host).toLowerCase() ===
+          Platform.normalizeGitHubHost(profile.github?.host).toLowerCase();
+      if (!samePatTarget) {
+        await this.rejectPatCredential(current, repoRoot);
+      }
     }
 
     if (repoRoot) {

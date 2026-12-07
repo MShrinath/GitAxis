@@ -38,8 +38,9 @@ export class Platform {
     }
     const normalizedKeyPath = Platform.normalizePath(resolvedKeyPath);
     let sshCommand: string;
-    if (cleanKeyPath.startsWith('ssh ')) {
-      sshCommand = cleanKeyPath.includes('-o IdentitiesOnly=yes')
+    if (/^ssh\s+/i.test(cleanKeyPath)) {
+      const hasIdentitiesOnly = /-o\s*IdentitiesOnly=yes\b/i.test(cleanKeyPath);
+      sshCommand = hasIdentitiesOnly
         ? cleanKeyPath
         : `${cleanKeyPath} -o IdentitiesOnly=yes`;
       if (escapeQuotes) {
