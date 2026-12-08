@@ -380,6 +380,83 @@ describe('Seamless Multi-Account & Auto-Fill Suite', () => {
       const approvedWithSpaces = approvedCredentials.find(c => c.username.includes(' '));
       assert.strictEqual(approvedWithSpaces, undefined);
     });
+
+    it('should skip approveCredential when helper is plaintext store or empty', async () => {
+      const repoPath = 'C:/repos/test-helper-skip';
+      const patProfile = await profileManager.createProfile(
+        {
+          name: 'Safe PAT',
+          git: { name: 'SafeDev', email: 'safe@test.com' },
+          github: { host: 'github.com', username: 'safedev' },
+          authentication: { type: 'pat' },
+        },
+        'ghp_secret123'
+      );
+
+      mockGitClient.getCredentialHelperForUrl = async () => 'store --file ~/.git-credentials';
+      await profileManager.switchProfile(patProfile.id, repoPath);
+      assert.strictEqual(approvedCredentials.length, 0);
+
+      mockGitClient.getCredentialHelperForUrl = async () => '';
+      mockGitClient.getSystemCredentialHelper = async () => '';
+      await profileManager.switchProfile(patProfile.id, repoPath);
+      assert.strictEqual(approvedCredentials.length, 0);
+    });
+
+    it('should preserve custom port and update separate pushUrl on remote URL rewrite', async () => {
+      const repoPath = 'C:/repos/test-custom-port';
+      mockGitClient.getRemotes = async () => [
+        {
+          name: 'origin',
+          fetchUrl: 'http://git.local.lan:3000/team/project.git',
+          pushUrl: 'https://git.local.lan:3000/team/project.git',
+          host: 'git.local.lan',
+          owner: 'team',
+          repository: 'project',
+        },
+      ];
+
+      const profile = await profileManager.createProfile({
+        name: 'Local Port Dev',
+        git: { name: 'Port Dev', email: 'port@local.lan' },
+        github: { host: 'git.local.lan', username: 'portuser' },
+        authentication: { type: 'none' },
+      });
+
+      await profileManager.switchProfile(profile.id, repoPath);
+
+      const fetchCall = setRemoteCalls.find(c => c.name === 'origin' && !c.push);
+      const pushCall = setRemoteCalls.find(c => c.name === 'origin' && c.push === true);
+      assert.strictEqual(fetchCall?.url, 'http://portuser@git.local.lan:3000/team/project.git');
+      assert.strictEqual(pushCall?.url, 'https://portuser@git.local.lan:3000/team/project.git');
+    });
+
+    it('resolveProfileForRepository should return undefined when empty and fallback to active profile otherwise', async () => {
+      const repoPath = 'C:/repos/test-resolve-fallback';
+      assert.strictEqual(await profileManager.resolveProfileForRepository(repoPath), undefined);
+
+      const p1 = await profileManager.createProfile({
+        name: 'First',
+        git: { name: 'Alpha', email: 'alpha@one.com' },
+        authentication: { type: 'none' },
+      });
+      const p2 = await profileManager.createProfile({
+        name: 'Second',
+        git: { name: 'Beta', email: 'beta@two.com' },
+        authentication: { type: 'none' },
+      });
+      await store.setActive(p2.id);
+
+      const resolved = await profileManager.resolveProfileForRepository(repoPath, {
+        remotes: [],
+        localGitEmail: 'unrelated@other.org',
+        localGitName: 'Unrelated',
+      });
+      assert.strictEqual(resolved?.source, 'fallback');
+      assert.strictEqual(resolved?.isBound, false);
+      assert.strictEqual(resolved?.profile.id, p2.id);
+      assert.notStrictEqual(resolved?.profile.id, p1.id);
+    });
   });
 
   describe('Webview HTML & SidebarView Auto-Fill Commands', () => {

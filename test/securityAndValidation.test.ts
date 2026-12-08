@@ -758,4 +758,75 @@ describe('Security & Validation Suite', () => {
       });
     });
   });
+
+  describe('Mutation Hardening: Validation Boundaries, Sanitization & Platform', () => {
+    it('should enforce length and character boundaries on email, profileName, branchName, and host', () => {
+      // Email boundaries (max 254)
+      assert.strictEqual(Validation.isValidEmail('a@b.co'), true);
+      assert.strictEqual(Validation.isValidEmail('invalid-email'), false);
+      assert.strictEqual(Validation.isValidEmail('a@b'), false);
+      assert.strictEqual(Validation.isValidEmail(`${'a'.repeat(248)}@b.com`), true); // 254 chars
+      assert.strictEqual(Validation.isValidEmail(`${'a'.repeat(249)}@b.com`), false); // 255 chars
+
+      // Profile name boundaries (1..64)
+      assert.strictEqual(Validation.isValidProfileName('a'.repeat(64)), true);
+      assert.strictEqual(Validation.isValidProfileName('a'.repeat(65)), false);
+      assert.strictEqual(Validation.isValidProfileName('bad/name'), false);
+
+      // Branch name boundaries (1..256) and special chars
+      assert.strictEqual(Validation.isValidBranchName('a'.repeat(256)), true);
+      assert.strictEqual(Validation.isValidBranchName('a'.repeat(257)), false);
+      assert.strictEqual(Validation.isValidBranchName('feat\\bad'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat~1'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat^2'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat:bad'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat?bad'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat*bad'), false);
+      assert.strictEqual(Validation.isValidBranchName('feat[0]'), false);
+
+      // Host validation with ports, https prefix stripping, and 253 char limit
+      assert.strictEqual(Validation.isValidHost('git.corp.com:8443'), true);
+      assert.strictEqual(Validation.isValidHost('https://github.com/'), true);
+      assert.strictEqual(Validation.isValidHost('-bad.com'), false);
+      assert.strictEqual(Validation.isValidHost('a'.repeat(254)), false);
+    });
+
+    it('should reject ProxyCommand/LocalCommand in Git URLs and additional SSH injection vectors', () => {
+      assert.strictEqual(Validation.isValidGitUrl('https://github.com/a/b?ProxyCommand=calc'), false);
+      assert.strictEqual(Validation.isValidGitUrl('https://user@-evil.com/a/b'), false);
+      assert.strictEqual(Validation.isValidGitUrl('git@-evil.com:a/b.git'), false);
+      assert.strictEqual(Validation.isValidGitUrl('git@github.com:-evil/b.git'), false);
+      assert.strictEqual(Validation.isValidGitUrl(`https://github.com/a/${'b'.repeat(2040)}`), false);
+
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i /key -o RemoteCommand=evil'), false);
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i /key -o Pkcs11Provider=evil'), false);
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i /key -o SecurityKeyProvider=evil'), false);
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i -evil -o IdentitiesOnly=yes'), false);
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i ../evil -o IdentitiesOnly=yes'), false);
+      assert.strictEqual(Validation.isValidSshKeyPath('ssh -i /key -oIdentitiesOnly=yes'), true);
+    });
+
+    it('should redact Bearer, gho_/ghu_/ghs_/ghr_, key-value secrets, and long URL tokens', () => {
+      const longToken = 'x'.repeat(32);
+      assert.strictEqual(Validation.sanitizeUrl(`https://${longToken}@github.com/a/b`), 'https://***@github.com/a/b');
+      assert.strictEqual(Validation.sanitizeUrl('https://alice@github.com/a/b'), 'https://alice@github.com/a/b');
+      assert.strictEqual(Validation.sanitizeUrl('Bearer abc.def-123='), 'Bearer ***[REDACTED]');
+      assert.strictEqual(Validation.sanitizeUrl('gho_12345678901234567890abcd'), 'gh*_***[REDACTED]');
+      assert.strictEqual(Validation.sanitizeUrl('password=mysecret, token: tok123'), 'password=***[REDACTED], token: ***[REDACTED]');
+      assert.strictEqual(Validation.sanitizeUrl(null as any), '');
+    });
+
+    it('Platform helpers should append IdentitiesOnly=yes, escape quotes, and normalize hosts', () => {
+      assert.strictEqual(
+        Platform.resolveSshCommand('ssh -i /keys/id_ed25519'),
+        'ssh -i /keys/id_ed25519 -o IdentitiesOnly=yes'
+      );
+      assert.strictEqual(
+        Platform.resolveSshCommand('"/my keys/id"', undefined, true),
+        'ssh -i \\"/my keys/id\\" -o IdentitiesOnly=yes'
+      );
+      assert.strictEqual(Platform.normalizeGitHubHost(undefined), 'github.com');
+      assert.strictEqual(Platform.normalizeGitHubHost('https://git.corp.local/'), 'git.corp.local');
+    });
+  });
 });

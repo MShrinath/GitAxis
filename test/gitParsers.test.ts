@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { RemoteParser } from '../src/git/remote';
+import { getPrimaryRemote, getRemoteWebUrl, RemoteParser } from '../src/git/remote';
 import { RepositoryParser } from '../src/git/repository';
 import { BranchParser } from '../src/git/branch';
 import { CommitParser } from '../src/git/commit';
@@ -92,11 +92,86 @@ v2.0.0-beta
   });
 
   it('should parse commit log output', () => {
-    const output = `hash1\x1fAlice\x1falice@test.com\x1f2026-10-31T00:00:00Z\x1ffeat: add feature\x1ehash2\x1fBob\x1fbob@test.com\x1f2026-10-30T00:00:00Z\x1ffix: resolve bug\x1e`;
+    const output = `abcdef123456\x1fAlice\x1falice@test.com\x1f2026-10-31T00:00:00Z\x1ffeat: add feature\x1ehash2\x1fBob\x1fbob@test.com\x1f2026-10-30T00:00:00Z\x1ffix: resolve bug\x1eincomplete\x1fentry\x1e`;
     const commits = CommitParser.parseLog(output);
     assert.strictEqual(commits.length, 2);
+    assert.strictEqual(commits[0].hash, 'abcdef123456');
+    assert.strictEqual(commits[0].shortHash, 'abcdef1');
     assert.strictEqual(commits[0].author, 'Alice');
+    assert.strictEqual(commits[0].email, 'alice@test.com');
+    assert.strictEqual(commits[0].date, '2026-10-31T00:00:00Z');
     assert.strictEqual(commits[0].message, 'feat: add feature');
     assert.strictEqual(commits[1].author, 'Bob');
+  });
+
+  it('should handle RemoteParser edge cases, subgroups, and helper functions', () => {
+    assert.strictEqual(getPrimaryRemote(undefined), undefined);
+    assert.strictEqual(getPrimaryRemote([]), undefined);
+
+    const upstream = RemoteParser.parse('upstream', 'https://gitlab.com/org/sub/repo.git');
+    assert.strictEqual(upstream.owner, 'org');
+    assert.strictEqual(upstream.repository, 'sub/repo');
+
+    const origin = RemoteParser.parse('origin', undefined, 'git@github.com:me/app.git');
+    assert.strictEqual(origin.host, 'github.com');
+    assert.strictEqual(origin.owner, 'me');
+    assert.strictEqual(origin.repository, 'app');
+
+    assert.strictEqual(getPrimaryRemote([upstream, origin])?.name, 'origin');
+    assert.strictEqual(getPrimaryRemote([upstream])?.name, 'upstream');
+    assert.strictEqual(getPrimaryRemote([upstream, origin], 'upstream')?.name, 'upstream');
+
+    assert.strictEqual(getRemoteWebUrl(undefined), undefined);
+    assert.strictEqual(getRemoteWebUrl({ name: 'origin', owner: 'me' }), undefined);
+    assert.strictEqual(
+      getRemoteWebUrl({ name: 'origin', owner: 'me', repository: 'app' }),
+      'https://github.com/me/app'
+    );
+
+    assert.strictEqual(RemoteParser.parseUrl(''), undefined);
+    assert.strictEqual(RemoteParser.parseUrl('https://github.com/onlyowner'), undefined);
+    assert.strictEqual(RemoteParser.parseUrl('https://-badhost.com/owner/repo'), undefined);
+    assert.strictEqual(RemoteParser.parseUrl('--upload-pack=evil'), undefined);
+  });
+
+  it('should parse clean status, v2 conflicts/renames, v1 AA/DD, and git remote -v', () => {
+    const clean = RepositoryParser.parseStatus('# branch.ab +2 -1\n');
+    assert.strictEqual(clean.clean, true);
+    assert.strictEqual(clean.ahead, 2);
+    assert.strictEqual(clean.behind, 1);
+
+    const v2 = RepositoryParser.parseStatus(
+      'u UU N... 100644 100644 100644 100644 a b c conflict.ts\n2 RM N... 100644 100644 100644 a b R100 old.ts\tnew.ts\n'
+    );
+    assert.strictEqual(v2.clean, false);
+    assert.strictEqual(v2.conflicted, 1);
+    assert.strictEqual(v2.staged, 1);
+    assert.strictEqual(v2.modified, 1);
+
+    const v1Conflicts = RepositoryParser.parseStatus('AA both-added.ts\nDD both-deleted.ts\n');
+    assert.strictEqual(v1Conflicts.conflicted, 2);
+
+    const remotes = RepositoryParser.parseRemotes(
+      'origin\thttps://github.com/a/b.git (fetch)\norigin\tgit@github.com:a/b.git (push)\nmalformed\n'
+    );
+    assert.strictEqual(remotes.length, 1);
+    assert.strictEqual(remotes[0].fetchUrl, 'https://github.com/a/b.git');
+    assert.strictEqual(remotes[0].pushUrl, 'git@github.com:a/b.git');
+  });
+
+  it('should handle empty/malformed branches, stashes, and tags', () => {
+    assert.deepStrictEqual(BranchParser.parseBranchList('  \n\n'), []);
+    const detached = BranchParser.parseBranchList('* (no branch)\n  main\n');
+    assert.strictEqual(detached[0].name, 'HEAD');
+    assert.strictEqual(detached[0].isCurrent, true);
+    assert.strictEqual(detached[0].isDetached, true);
+    assert.strictEqual(detached[1].isDetached, undefined);
+
+    const stashes = StashParser.parseStashList('not a stash\nstash@{2}: On dev: msg\n');
+    assert.strictEqual(stashes.length, 1);
+    assert.strictEqual(stashes[0].index, 2);
+    assert.strictEqual(stashes[0].message, 'On dev: msg');
+
+    assert.deepStrictEqual(TagParser.parseTagList(' \n '), []);
   });
 });

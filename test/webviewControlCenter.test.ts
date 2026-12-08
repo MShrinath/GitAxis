@@ -400,6 +400,47 @@ describe('Webview Control Center Suite', () => {
       assert.ok(html.includes('SSH (~/.ssh/id_custom)'));
       assert.ok(html.includes('"sshKeyPath":"~/.ssh/id_custom"'));
     });
+
+    it('should escape </script> in JSON data, strip secretRef, and render mismatch switch button', () => {
+      const p1: GitProfile = {
+        id: 'p1',
+        name: 'Safe</script><script>alert(1)</script>',
+        git: { name: 'U1', email: 'u1@t.com', scope: 'local' },
+        authentication: {
+          type: 'pat',
+          secretRef: { provider: 'vscode-secret-storage', key: 'secret-key-should-not-leak' },
+        },
+        metadata: { source: 'manual', imported: false },
+        createdAt: '',
+        updatedAt: '',
+      };
+      const p2: GitProfile = {
+        id: 'p2',
+        name: 'SuggestedProfile',
+        git: { name: 'U2', email: 'u2@t.com', scope: 'local' },
+        authentication: { type: 'none' },
+        metadata: { source: 'manual', imported: false },
+        createdAt: '',
+        updatedAt: '',
+      };
+
+      const html = HtmlBuilder.render({
+        profile: p1,
+        profiles: [p1, p2],
+        matchResult: {
+          recommendedProfileId: p2.id,
+          matches: [{ profileId: p2.id, score: 80, reasons: ['remote-owner'] }],
+          confidence: 'high',
+          reasons: ['remote-owner'],
+        },
+      });
+
+      assert.strictEqual(html.includes('</script><script>alert(1)</script>'), false);
+      assert.ok(html.includes('\\u003c/script>'));
+      assert.strictEqual(html.includes('secret-key-should-not-leak'), false);
+      assert.ok(html.includes('Mismatch (Suggested: SuggestedProfile)'));
+      assert.ok(html.includes('data-action="useRecommended"'));
+    });
   });
 
   describe('SidebarView SSH Profile Input & Validation', () => {

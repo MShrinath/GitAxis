@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { FolderRuleManager, GITAXIS_CONFIG_START, GITAXIS_CONFIG_END } from '../src/profiles/folderRuleManager';
+import { FolderRuleManager, GITAXIS_CONFIG_START, GITAXIS_CONFIG_END, LruCache } from '../src/profiles/folderRuleManager';
 import { PersistentProfileStore } from '../src/profiles/profileStore';
 import { ProfileManager } from '../src/profiles/profileManager';
 import { AuthManager } from '../src/auth/authManager';
@@ -381,6 +381,65 @@ describe('Folder Rules & Set-and-Forget (v0.6.0)', () => {
         (Platform as any).isWindows = originalIsWin;
         (Platform as any).isMacOS = originalIsMac;
       }
+    });
+  });
+
+  describe('7. Mutation Hardening: LRU Cache, Glob Boundaries, Pruning & Idempotency', () => {
+    it('LruCache should evict least-recently-used entry when capacity is reached', () => {
+      const cache = new LruCache<string, number>(2);
+      cache.set('a', 1);
+      cache.set('b', 2);
+      assert.strictEqual(cache.get('a'), 1); // promotes 'a', so 'b' is now oldest
+      cache.set('c', 3); // evicts 'b'
+      assert.strictEqual(cache.size, 2);
+      assert.strictEqual(cache.get('b'), undefined);
+      assert.strictEqual(cache.get('a'), 1);
+      assert.strictEqual(cache.get('c'), 3);
+      cache.clear();
+      assert.strictEqual(cache.size, 0);
+    });
+
+    it('matchesPattern should distinguish * vs ** in remote URLs and handle /*, empty target, and pushUrl', () => {
+      assert.strictEqual(folderRuleManager.matchesPattern('', '~/work/**'), false);
+      assert.strictEqual(folderRuleManager.matchesPattern('/tmp/a', '../escape'), false);
+      assert.strictEqual(folderRuleManager.matchesPattern(path.join(customHomedir, 'work', 'sub'), '~/work/*'), true);
+
+      // Remote pattern without remotes returns false
+      assert.strictEqual(folderRuleManager.matchesPattern('/tmp/a', 'https://github.com/acme/**'), false);
+
+      // * must not cross '/'
+      const remote = [{ name: 'origin', fetchUrl: 'https://github.com/acme/sub/repo.git', pushUrl: 'git@github.com:acme/push-repo.git' }];
+      assert.strictEqual(folderRuleManager.matchesPattern('/tmp/a', 'https://github.com/acme/*', remote), false);
+      assert.strictEqual(folderRuleManager.matchesPattern('/tmp/a', 'git@github.com:acme/*', remote), true);
+    });
+
+    it('should report isIncludeIfConfigured, sanitizeSlugs, replace existing blocks, and prune stale files', async () => {
+      assert.strictEqual(folderRuleManager.isIncludeIfConfigured(), false);
+      assert.strictEqual(folderRuleManager.sanitizeSlug('!!!'), 'profile');
+      assert.strictEqual(folderRuleManager.sanitizeSlug('--Work Dev--'), 'work-dev');
+
+      const noOpRemove = await folderRuleManager.removeAllGitAxisConfig();
+      assert.strictEqual(noOpRemove.removed, false);
+
+      const p1 = await profileManager.createProfile({
+        name: 'Work',
+        git: { name: 'W', email: 'w@c.com' },
+        authentication: { type: 'none' },
+        folderRules: ['~/work/**'],
+      });
+      await folderRuleManager.applyIncludeIfRules([p1]);
+      assert.strictEqual(folderRuleManager.isIncludeIfConfigured(), true);
+
+      // Create a stale .gitconfig file and re-apply with empty rules -> should prune stale file & remove block
+      const staleFile = path.join(folderRuleManager.getProfilesDirectory(), 'stale-123.gitconfig');
+      fs.writeFileSync(staleFile, '[user]\n\tname = stale\n', 'utf8');
+      const previewEmpty = await folderRuleManager.previewIncludeIfChanges([]);
+      assert.strictEqual(previewEmpty.updatedConfig.includes(GITAXIS_CONFIG_START), false);
+
+      await folderRuleManager.applyIncludeIfRules([]);
+      assert.strictEqual(fs.existsSync(staleFile), false);
+      assert.strictEqual(fs.existsSync(folderRuleManager.getProfileConfigPath(p1)), false);
+      folderRuleManager.clearCache();
     });
   });
 });
