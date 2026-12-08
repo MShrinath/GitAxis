@@ -1095,5 +1095,63 @@ describe('Credentials & Authentication Suite', () => {
       authManager.clearRuntimeCredentials();
       assert.strictEqual(cleared, true);
     });
+
+    it('GitHubCliAuth.getToken should reject flag-injection and invalid hostname/username', async () => {
+      const cliAuth = new GitHubCliAuth();
+      assert.strictEqual(await cliAuth.getToken('-badhost'), undefined);
+      assert.strictEqual(await cliAuth.getToken('bad host'), undefined);
+      assert.strictEqual(await cliAuth.getToken('github.com', '-baduser'), undefined);
+      assert.strictEqual(await cliAuth.getToken('github.com', 'bad user'), undefined);
+      assert.strictEqual(await cliAuth.getToken('github.com', 'bad;user'), undefined);
+    });
+
+    it('GitClient credential helper detection, fallback resolution, and stdin formatting', async () => {
+      assert.strictEqual(GitClient.isGitCredentialManager('manager'), true);
+      assert.strictEqual(GitClient.isGitCredentialManager('/usr/local/bin/GCM'), true);
+      assert.strictEqual(GitClient.isGitCredentialManager('store'), false);
+      assert.strictEqual(GitClient.isGitCredentialManager('cache'), false);
+
+      const client = new GitClient('git');
+      (client as any).exec = async (args: string[]) => {
+        if (args.includes('--system')) {
+          return { stdout: 'gh auth git-credential\n', stderr: '' };
+        }
+        if (args.includes('--global')) {
+          return { stdout: 'store\nmanager-core\nmanager-core\n', stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      };
+
+      const globals = await client.getGlobalCredentialHelpers();
+      assert.deepStrictEqual(globals, ['store', 'manager-core']);
+
+      // Skips 'gh' in system and 'store' in global, picks 'manager-core'
+      assert.strictEqual(await client.getSystemCredentialHelper(), 'manager-core');
+
+      // Falls back to OS default when both system and global fail/only have gh/store
+      (client as any).exec = async () => {
+        throw new Error('git config failed');
+      };
+      assert.deepStrictEqual(await client.getGlobalCredentialHelpers(), []);
+      const osDefault = await client.getSystemCredentialHelper();
+      assert.ok(['manager', 'osxkeychain', 'cache'].includes(osDefault));
+
+      const stdinCalls: { args: string[]; input: string }[] = [];
+      (client as any).execWithStdin = async (args: string[], input: string) => {
+        stdinCalls.push({ args, input });
+        return { stdout: '', stderr: '' };
+      };
+
+      await client.approveCredential({ protocol: 'https', host: 'github.com', username: 'u', password: 'p' });
+      await client.rejectCredential({ protocol: 'https', host: 'github.com', username: 'u' });
+      assert.deepStrictEqual(stdinCalls[0], {
+        args: ['credential', 'approve'],
+        input: 'protocol=https\nhost=github.com\nusername=u\npassword=p\n\n',
+      });
+      assert.deepStrictEqual(stdinCalls[1], {
+        args: ['credential', 'reject'],
+        input: 'protocol=https\nhost=github.com\nusername=u\n\n',
+      });
+    });
   });
 });

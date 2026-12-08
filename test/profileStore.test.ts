@@ -197,13 +197,18 @@ describe('PersistentProfileStore', () => {
     await store.setActive(p2.id);
     assert.ok((await store.get(p2.id))?.metadata.lastUsedAt);
 
-    // Deleting active profile leaves active undefined (known bug: delete removes from idMap before checking getActive)
-    await store.delete(p2.id);
-    assert.strictEqual(await store.getActive(), undefined);
+    // Deleting non-active profile preserves current active profile
+    await store.delete(p1.id);
+    assert.strictEqual((await store.getActive())?.id, p2.id);
+    assert.strictEqual((await store.list()).length, 1);
 
     // Deleting non-existent is a no-op
     await store.delete('non-existent');
     assert.strictEqual((await store.list()).length, 1);
+
+    // Deleting remaining active profile leaves store empty
+    await store.delete(p2.id);
+    assert.strictEqual((await store.list()).length, 0);
 
     // setMemento resets cache
     store.setMemento(new InMemoryMemento());
