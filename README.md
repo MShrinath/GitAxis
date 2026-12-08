@@ -32,7 +32,7 @@ Modern developers frequently work across more than one GitHub account on the sam
 GitAxis gives you a dedicated management layer right inside VS Code:
 
 - **Centralized Profile Hub**: Store and organize all your GitHub accounts in one place with custom labels, author signatures, authentication methods, and SSH keys.
-- **Context-Aware Switching**: Switch your entire Git environment (author name, email, remote URLs, and credential helper) per repository in a single click or with `Ctrl+Alt+G`.
+- **Context-Aware Switching**: Switch your entire Git environment (author name, email, remote URLs, and credential helper) per repository in a single click from the Sidebar, Status Bar, or Command Palette.
 - **Automated Directory Routing**: Define folder rules (e.g. `~/work/**` for Work, `~/personal/**` for Personal) so VS Code automatically activates the correct identity the moment you open a project.
 - **Clean Identity Isolation**: Keep credentials, SSH keys, and tokens strictly isolated so each account operates independently without cross-contamination.
 
@@ -42,7 +42,7 @@ GitAxis gives you a dedicated management layer right inside VS Code:
 
 | Capability / Pain Point | Manual `.gitconfig` Configuration | GitAxis Profile Control Center |
 |---|---|---|
-| **Context-Aware Profile Switching** | Requires manual `git config user.name` and `user.email` commands or fragile aliases per repo. Easy to forget and misattribute commits. | 1-click profile switching from the Activity Bar, dynamic Status Bar indicator, or global hotkey (`Ctrl+Alt+G` / `Cmd+Alt+G`). Automatically updates repository identity and credential helpers. |
+| **Context-Aware Profile Switching** | Requires manual `git config user.name` and `user.email` commands or fragile aliases per repo. Easy to forget and misattribute commits. | 1-click profile switching from the Activity Bar, dynamic Status Bar indicator, or Command Palette. Automatically updates repository identity and credential helpers. |
 | **Automated Directory Routing (`includeIf`)** | Manually writing and debugging `[includeIf "gitdir:..."]` conditional blocks in `~/.gitconfig` with strict trailing-slash syntax that often breaks. | Automated "set-and-forget" directory rules mapped to profiles. Validates syntax, provides configuration previews, and sorts rules cleanly with non-destructive cleanup. |
 | **Isolated SSH Keys & PAT Storage** | Default `ssh-agent` offers every loaded key until rejected; PAT tokens frequently end up hardcoded in plaintext `.git/config` or global configs. | Hardware-backed OS Keychain storage (`SecretStorage` on Windows Credential Manager, macOS Keychain, Linux Secret Service). Injects `-o IdentitiesOnly=yes` to isolate SSH keys per profile. |
 | **Commit & Push Safety Guards** | No built-in safety net. Committing with a corporate email to a personal repository (or vice-versa) requires messy interactive rebases or force-pushes. | Built-in pre-commit and pre-push verification guards (`block`, `warn`, or `off`). Detects author email, profile identity, and remote ownership mismatches before changes leave your machine. |
@@ -52,7 +52,7 @@ GitAxis gives you a dedicated management layer right inside VS Code:
 
 ## Quick Start (30 Seconds)
 
-1. **Open GitAxis**: Click the GitAxis icon in the Activity Bar or press `Ctrl+Alt+G` / `Alt+G` (`Cmd+Alt+G` on macOS).
+1. **Open GitAxis**: Click the GitAxis icon in the Activity Bar or run `GitAxis: Switch Profile` from the Command Palette.
 2. **Add or Import Profiles**: Click **+ Add Profile** to configure author details, or click the search icon to scan and import existing machine accounts with 1 click.
 3. **Switch & Code**: Click **[Switch]** on any profile. GitAxis updates the repository identity, aligns HTTPS remotes and credential helpers, and displays the active profile in the bottom status bar.
 
@@ -61,7 +61,7 @@ GitAxis gives you a dedicated management layer right inside VS Code:
 ## Core Capabilities
 
 - **Unified Account Management**: Maintain as many GitHub profiles as you need (Work, Personal, Open Source, Client, Bot) with independent author names, emails, and credentials.
-- **Fast Profile Switching**: Switch identities on the fly via the sidebar, the dynamic status bar item, or the global `Ctrl+Alt+G` shortcut.
+- **Fast Profile Switching**: Switch identities on the fly via the sidebar, the dynamic status bar item, or the Command Palette.
 - **Automated Directory Routing ("Set-and-Forget")**: Map directories to profiles using Git's native `includeIf` mechanism, ensuring automatic identity assignment by folder structure.
 - **Isolated Authentication & SSH**: Securely stores Personal Access Tokens in VS Code's hardware-backed `SecretStorage`. Injects `-o IdentitiesOnly=yes` into SSH commands so `ssh-agent` always presents the correct key.
 - **Integrated Commit & Push Safety**: Built-in verification guards check author and remote ownership before committing or pushing, preventing accidental identity mismatches.
@@ -83,19 +83,19 @@ GitAxis operates as an automated control layer between your developer workflow, 
 
 ---
 
-## Commands & Shortcuts
+## Commands
 
-| Command | Shortcut | Description |
-|---|---|---|
-| `GitAxis: Switch Profile` | `Ctrl+Alt+G` or `Alt+G` (`Cmd+Alt+G`) | QuickPick to switch active profile |
-| `GitAxis: Open Control Center` | — | Focus the GitAxis sidebar |
-| `GitAxis: Show Effective Identity` | — | Inspect resolved Git author, SSH, and GCM config |
-| `GitAxis: Configure Folder Rules` | — | Manage `includeIf` directory bindings |
-| `GitAxis: Scan Existing Accounts` | — | Discover local Git and GitHub CLI logins |
-| `GitAxis: Verify Profile Authentication` | — | Test profile GitHub credentials on demand |
-| `GitAxis: Create Profile` | — | Open the form to add a new profile |
-| `GitAxis: Manage Profiles` | — | List and edit existing profile configurations |
-| `GitAxis: Remove All GitAxis Config` | — | Safe 1-click cleanup of all GitAxis include files |
+| Command | Description |
+|---|---|
+| `GitAxis: Switch Profile` | QuickPick to switch active profile |
+| `GitAxis: Open Control Center` | Focus the GitAxis sidebar |
+| `GitAxis: Show Effective Identity` | Inspect resolved Git author, SSH, and GCM config |
+| `GitAxis: Configure Folder Rules` | Manage `includeIf` directory bindings |
+| `GitAxis: Scan Existing Accounts` | Discover local Git and GitHub CLI logins |
+| `GitAxis: Verify Profile Authentication` | Test profile GitHub credentials on demand |
+| `GitAxis: Create Profile` | Open the form to add a new profile |
+| `GitAxis: Manage Profiles` | List and edit existing profile configurations |
+| `GitAxis: Remove All GitAxis Config` | Safe 1-click cleanup of all GitAxis include files |
 
 ---
 
@@ -114,7 +114,7 @@ Configure via VS Code Settings (`Ctrl+,` / `Cmd+,`, search `GitAxis`):
 ## Frequently Asked Questions (FAQ)
 
 ### How do I separate Work and Personal GitHub accounts?
-GitAxis lets you define independent profiles (for example, **Work** with your corporate email, work SSH key, and enterprise credentials, and **Personal** with your personal email and personal SSH key). You can switch between profiles on demand with 1 click in the sidebar/status bar or via `Ctrl+Alt+G`. For hands-free workflow, use **Automated Directory Routing** to map folders (e.g. `~/work/**` to Work and `~/personal/**` to Personal); GitAxis automatically applies the matching profile the moment you open any repo in those directories.
+GitAxis lets you define independent profiles (for example, **Work** with your corporate email, work SSH key, and enterprise credentials, and **Personal** with your personal email and personal SSH key). You can switch between profiles on demand with 1 click in the sidebar or status bar. For hands-free workflow, use **Automated Directory Routing** to map folders (e.g. `~/work/**` to Work and `~/personal/**` to Personal); GitAxis automatically applies the matching profile the moment you open any repo in those directories.
 
 ### Does GitAxis work with SSH keys and commit signing?
 Yes. GitAxis provides first-class support for isolated SSH keys and plays cleanly with existing signing setups:

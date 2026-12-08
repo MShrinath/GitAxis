@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.1] - 2026-12-08
+
+### Changed
+- **Removed Default Keyboard Shortcuts**: Removed all default `contributes.keybindings` (`Ctrl+Alt+G` / `Cmd+Alt+G` and `Alt+G`) to avoid OS-level and extension hotkey collisions (such as Chrome's global `Alt+G` Gemini shortcut). Users can still bind custom shortcuts to `gitaxis.switchProfile` in VS Code Keyboard Shortcuts if desired.
+
+---
+
 ## [0.15.0] - 2026-12-08
 
 ### Breaking Changes
