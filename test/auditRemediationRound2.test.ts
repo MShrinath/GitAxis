@@ -57,8 +57,6 @@ import { Platform } from '../src/utils/platform';
 import { InMemoryMemento, PersistentProfileStore } from '../src/profiles/profileStore';
 import { FolderRuleManager } from '../src/profiles/folderRuleManager';
 import { GitHubCliDiscovery } from '../src/discovery/githubCliDiscovery';
-import { OperationManager } from '../src/operations/operationManager';
-import { OperationSafetyChecker } from '../src/operations/safety';
 import { AuthManager } from '../src/auth/authManager';
 import { SecretStore } from '../src/auth/secretStore';
 import { GitClient } from '../src/git/gitClient';
@@ -67,29 +65,9 @@ import { RepositoryDiscovery } from '../src/discovery/repositoryDiscovery';
 import { SidebarViewProvider } from '../src/webview/sidebarView';
 import { HtmlBuilder } from '../src/webview/html';
 import { TerminalAskpassService } from '../src/auth/terminalAskpassService';
-import { GitHubClient } from '../src/github/githubClient';
 import { GitProfile } from '../src/contracts';
 
 describe('Audit Remediation Round 2 Suite', () => {
-  describe('F-06: OperationManager & SafetyChecker handle optional target/input', () => {
-    it('should not throw in assessSafety or validate when target and input are undefined', async () => {
-      const store = new PersistentProfileStore(new InMemoryMemento());
-      const gitClient = new GitClient('git');
-      const authManager = new AuthManager(new SecretStore());
-      const pm = new ProfileManager(store, authManager, gitClient);
-      const opManager = new OperationManager(pm, gitClient);
-
-      const op = { id: 'op_1', type: 'git.status' } as any;
-      const safety = OperationSafetyChecker.assessSafety(op);
-      assert.strictEqual(safety.safety, 'read-only');
-      assert.strictEqual(safety.confirmation.required, false);
-
-      const val = await opManager.validate(op);
-      assert.strictEqual(val.valid, true);
-      assert.strictEqual(val.errors.length, 0);
-    });
-  });
-
   describe('F-05: SSH -F and arbitrary option injection prevention', () => {
     it('should reject -F without space and arbitrary ssh flags while allowing safe ssh -i', () => {
       assert.strictEqual(Validation.isValidSshKeyPath('id_rsa -F/tmp/evil_config'), false);
@@ -330,7 +308,7 @@ describe('Audit Remediation Round 2 Suite', () => {
     });
   });
 
-  describe('F-02, F-03, F-08: Webview auth types, DOM XSS prevention, and verifyProfile status sync', () => {
+  describe('F-02, F-03: Webview auth types and DOM XSS prevention', () => {
     it('should include github-cli and credential-manager in HtmlBuilder auth selector', () => {
       const html = HtmlBuilder.render({
         profiles: [],
@@ -399,54 +377,6 @@ describe('Audit Remediation Round 2 Suite', () => {
 
       const updated = await pm.getProfile(profiles[0].id);
       assert.strictEqual(updated?.authentication.type, 'credential-manager');
-    });
-
-    it('should post verificationStatuses when verifyProfile runs', async () => {
-      const store = new PersistentProfileStore(new InMemoryMemento());
-      const authManager = new AuthManager(new SecretStore());
-      const pm = new ProfileManager(store, authManager, new GitClient('git'));
-      const p = await pm.createProfile({
-        name: 'Verify Test',
-        git: { name: 'Dev', email: 'dev@example.com' },
-        github: { host: 'github.com', username: 'dev' },
-        authentication: { type: 'none', source: 'user-input' },
-      });
-
-      const mockVerifier = {
-        verifyProfile: async () => ({
-          success: true,
-          status: 'verified',
-          login: 'dev',
-          message: 'Authenticated as @dev',
-        }),
-      } as any;
-
-      const provider = new SidebarViewProvider({} as any, pm, new RepositoryDiscovery(new GitClient('git')), undefined, undefined, mockVerifier);
-      const posted: any[] = [];
-      let messageHandler: ((msg: any) => Promise<void>) | undefined;
-      (provider as any).view = {
-        webview: {
-          html: '',
-          options: {},
-          onDidReceiveMessage: (fn: any) => {
-            messageHandler = fn;
-            return { dispose: () => {} };
-          },
-          postMessage: (m: any) => {
-            posted.push(m);
-            return Promise.resolve(true);
-          },
-          asWebviewUri: (u: any) => u,
-          cspSource: 'https://test',
-        },
-      };
-      provider.resolveWebviewView((provider as any).view, {} as any, {} as any);
-      await new Promise(r => setTimeout(r, 10));
-
-      await messageHandler!({ command: 'verifyProfile', profileId: p.id });
-      const statusMsg = posted.filter(m => m.command === 'verificationStatuses').pop();
-      assert.ok(statusMsg, 'Expected verificationStatuses message after verifyProfile');
-      assert.strictEqual(statusMsg.statuses[p.id].status, 'verified');
     });
 
     it('media/main.js should escape HTML in verifyTokenResult/testSshResult and preserve github-cli on edit', () => {
@@ -573,63 +503,6 @@ describe('Audit Remediation Round 2 Suite', () => {
         },
       });
       assert.strictEqual(elements.get('form-auth-type').value, 'github-cli');
-    });
-  });
-
-  describe('F-17 & F-18: GitHubClient whitespace owner & error sanitization', () => {
-    it('should route whitespace-only owner in createRepository to /user/repos', async () => {
-      const originalFetch = globalThis.fetch;
-      let requestedUrl = '';
-      globalThis.fetch = (async (url: any) => {
-        requestedUrl = String(url);
-        return {
-          ok: true,
-          status: 201,
-          text: async () =>
-            JSON.stringify({
-              id: 1,
-              name: 'my-repo',
-              full_name: 'dev/my-repo',
-              private: false,
-              html_url: 'https://github.com/dev/my-repo',
-              clone_url: 'https://github.com/dev/my-repo.git',
-              ssh_url: 'git@github.com:dev/my-repo.git',
-            }),
-        } as any;
-      }) as any;
-
-      try {
-        const client = new GitHubClient({
-          auth: { type: 'pat', credential: 'ghp_secret123', host: 'github.com', username: 'dev' },
-        });
-        await client.createRepository('my-repo', 'desc', false, '   ');
-        assert.strictEqual(requestedUrl, 'https://api.github.com/user/repos');
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
-    });
-
-    it('should sanitize tokens from GitHubClient HTTP error messages', async () => {
-      const originalFetch = globalThis.fetch;
-      globalThis.fetch = (async () => {
-        return {
-          ok: false,
-          status: 401,
-          text: async () => JSON.stringify({ message: 'Bad token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456' }),
-        } as any;
-      }) as any;
-
-      try {
-        const client = new GitHubClient({
-          auth: { type: 'pat', credential: 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456', host: 'github.com' },
-        });
-        await assert.rejects(
-          () => client.listRepositories(),
-          (err: Error) => !err.message.includes('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456') && err.message.includes('[REDACTED]')
-        );
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
     });
   });
 

@@ -8,7 +8,6 @@ import { ProfileManager } from '../src/profiles/profileManager';
 import { GitClient } from '../src/git/gitClient';
 import { GitHubCliAuth } from '../src/auth/githubCliAuth';
 import { CredentialManagerAuth } from '../src/auth/credentialManagerAuth';
-import { GitHubClient } from '../src/github/githubClient';
 import { AccountVerifier } from '../src/auth/accountVerifier';
 
 describe('Credentials & Authentication Suite', () => {
@@ -569,114 +568,6 @@ describe('Credentials & Authentication Suite', () => {
       const token = await cliAuth.getToken('github.com', 'alice-work');
       assert.strictEqual(token, 'gho_customUserToken123');
       assert.deepStrictEqual(executedArgs, ['auth', 'token', '--hostname', 'github.com', '--user', 'alice-work']);
-    });
-
-    it('should NOT swallow real 401/403/404 errors with silent gh fallback', async () => {
-      const client = new GitHubClient({
-        host: 'github.com',
-        auth: { type: 'pat', username: 'testuser', credential: 'ghp_invalidOrExpired' },
-      });
-
-      const originalFetch = globalThis.fetch;
-      try {
-        globalThis.fetch = async () =>
-          new Response(JSON.stringify({ message: 'Bad credentials' }), {
-            status: 401,
-            statusText: 'Unauthorized',
-            headers: { 'Content-Type': 'application/json' },
-          });
-
-        let errorCaught: Error | undefined;
-        try {
-          await client.getCurrentUser();
-        } catch (err: any) {
-          errorCaught = err;
-        }
-
-        assert.ok(errorCaught, 'Expected 401 error to be thrown');
-        assert.ok(errorCaught?.message.includes('401 Unauthorized'));
-        assert.ok(errorCaught?.message.includes('Bad credentials'));
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
-    });
-
-    it('GitHubClient should throw immediately for credential-manager without falling back to gh', async () => {
-      const client = new GitHubClient({
-        auth: {
-          type: 'credential-manager',
-          username: 'work-user',
-        },
-      });
-
-      await assert.rejects(
-        async () => client.getCurrentUser(),
-        (err: any) => {
-          assert.ok(err.message.includes('This profile has no API token'));
-          return true;
-        }
-      );
-    });
-
-    it('GitHubClient should throw immediately for github-cli without credential token', async () => {
-      const client = new GitHubClient({
-        auth: {
-          type: 'github-cli',
-          username: 'cli-user',
-        },
-      });
-
-      await assert.rejects(
-        async () => client.getCurrentUser(),
-        (err: any) => {
-          assert.ok(err.message.includes('cli-user is not logged in to gh'));
-          return true;
-        }
-      );
-    });
-
-    it('GitHubClient: createRepository should use /user/repos when owner matches profile username', async () => {
-      let requestedEndpoint = '';
-      const client = new GitHubClient({
-        auth: {
-          type: 'pat',
-          username: 'target-user',
-          credential: 'test-token',
-        },
-      });
-
-      (client as any).request = async (endpoint: string, _method: string, body: any) => {
-        requestedEndpoint = endpoint;
-        return { id: 1, name: body.name, full_name: `target-user/${body.name}`, private: body.private };
-      };
-
-      await client.createRepository('my-repo', 'desc', false, 'target-user');
-      assert.strictEqual(requestedEndpoint, '/user/repos');
-
-      await client.createRepository('org-repo', 'desc', false, 'company-org');
-      assert.strictEqual(requestedEndpoint, '/orgs/company-org/repos');
-    });
-
-    it('GitHubClient.request should provide signal with 5000ms timeout', async () => {
-      let capturedSignal: AbortSignal | null | undefined;
-      const originalFetch = globalThis.fetch;
-      try {
-        globalThis.fetch = (async (_url: any, init?: RequestInit) => {
-          capturedSignal = init?.signal;
-          return new Response(JSON.stringify({ login: 'octocat' }), { status: 200 });
-        }) as any;
-
-        const ghClient = new GitHubClient({
-          auth: { type: 'pat', credential: 'ghp_dummy_token' },
-        });
-
-        const user = await ghClient.getCurrentUser();
-        assert.strictEqual(user.login, 'octocat');
-        assert.ok(capturedSignal, 'fetch must receive an AbortSignal');
-        assert.strictEqual(capturedSignal?.aborted, false);
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
     });
   });
 

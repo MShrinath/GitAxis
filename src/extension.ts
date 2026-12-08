@@ -7,7 +7,6 @@ import { CredentialManagerAuth } from './auth/credentialManagerAuth';
 import { ProfileManager } from './profiles/profileManager';
 import { RepositoryDiscovery } from './discovery/repositoryDiscovery';
 import { SystemDiscovery } from './discovery/systemDiscovery';
-import { OperationManager } from './operations/operationManager';
 import { SidebarViewProvider } from './webview/sidebarView';
 import { registerProfileCommands } from './commands/profiles';
 import { registerGitHubCommands } from './commands/github';
@@ -17,7 +16,7 @@ import { TerminalAskpassService } from './auth/terminalAskpassService';
 import { GitRepository } from './contracts';
 import { classifyProfile } from './profiles/profileMatcher';
 import { logger } from './utils/logger';
-import { getWorkspaceRepoPath } from './utils/workspace';
+import { confirmGlobalGitChange, getWorkspaceRepoPath } from './utils/workspace';
 
 let statusBarItem: vscode.StatusBarItem;
 let activeEditorDebounceTimer: NodeJS.Timeout | undefined;
@@ -26,7 +25,6 @@ let terminalAskpassService: TerminalAskpassService | undefined;
 const promptedRepos = new Set<string>();
 
 export interface GitAxisExtensionApi {
-  operationManager: OperationManager;
   profileManager: ProfileManager;
 }
 
@@ -51,6 +49,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<GitAxi
   terminalAskpassService = new TerminalAskpassService(profileManager, context.environmentVariableCollection, {
     storageDir: context.globalStorageUri.fsPath,
     askpassJsPath,
+    resolveActiveProfile: async () => {
+      const currentPath = getWorkspaceRepoPath();
+      if (currentPath) {
+        try {
+          const repo = await repoDiscovery.detectRepository(currentPath);
+          if (repo) {
+            const resolved = await profileManager.resolveProfileForRepository(repo.path, {
+              remotes: repo.remotes,
+            });
+            if (resolved?.profile) {
+              return resolved.profile;
+            }
+          }
+        } catch (err) {
+          logger.debug(`Failed to resolve askpass profile for ${currentPath}: ${String(err)}`);
+        }
+      }
+      return profileManager.getActiveProfile();
+    },
   });
   context.subscriptions.push(terminalAskpassService);
   await terminalAskpassService.start().catch(err => {
@@ -63,75 +80,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GitAxi
     err => logger.error(`Extraheader migration failed: ${String(err)}`)
   );
 
-  // 2. Setup Operation Manager with VS Code confirmation prompt & safety guards
-  const operationManager = new OperationManager(profileManager, gitClient);
-  const initialGuardMode = vscode.workspace.getConfiguration('gitaxis').get<'block' | 'warn' | 'off'>('guard.mode', 'warn');
-  operationManager.setGuardMode(initialGuardMode);
-
-  context.subscriptions.push(
-    vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('gitaxis.guard.mode')) {
-        const mode = vscode.workspace.getConfiguration('gitaxis').get<'block' | 'warn' | 'off'>('guard.mode', 'warn');
-        operationManager.setGuardMode(mode);
-      }
-    })
-  );
-
-  operationManager.getConfirmationHandler().setPromptFn(async (reason: string, warning?: string) => {
-    const config = vscode.workspace.getConfiguration('gitaxis');
-    const requireConfirm = config.get<boolean>('confirmDestructiveOperations', true);
-    if (!requireConfirm) return true;
-
-    const proceedItem = 'Continue';
-    const detail = warning ? `${warning}\n\nDo you want to proceed?` : 'Do you want to proceed?';
-    const choice = await vscode.window.showWarningMessage(reason, { modal: true, detail }, proceedItem);
-    return choice === proceedItem;
-  });
-
-  // Guard before commit: author mismatch prompt (Section 4)
-  operationManager.setCommitMismatchPrompt(async (repoConfig, profile) => {
-    const fixBtn = 'Fix and continue';
-    const continueBtn = 'Commit anyway';
-    const cancelBtn = 'Cancel';
-    const msg = `This repository is configured for profile "${profile.name}" (${profile.git.name} <${profile.git.email}>) but git will commit as "${repoConfig.name || 'unknown'}" <${repoConfig.email || 'unknown'}>.`;
-    const choice = await vscode.window.showWarningMessage(
-      msg,
-      { modal: true },
-      fixBtn,
-      continueBtn,
-      cancelBtn
-    );
-    if (choice === fixBtn) return 'fix';
-    if (choice === continueBtn) return 'continue';
-    return 'cancel';
-  });
-
-  // Guard before push: remote owner mismatch prompt with remember action (Section 4)
-  operationManager.setProfileMismatchPrompt(async (active, remoteOwner, suggested) => {
-    const switchBtn = suggested ? `Switch to ${suggested.name}` : undefined;
-    const rememberBtn = `Remember ${remoteOwner} for this profile`;
-    const continueBtn = 'Continue';
-    const items = switchBtn ? [switchBtn, rememberBtn, continueBtn] : [rememberBtn, continueBtn];
-    const msg = `Profile Mismatch: Active profile "${active.name}" (${active.github?.username || 'no user'}) does not match remote owner "${remoteOwner}".`;
-    const choice = await vscode.window.showWarningMessage(msg, { modal: true }, ...items);
-    if (choice === switchBtn) return 'switch';
-    if (choice === rememberBtn) return 'remember';
-    if (choice === continueBtn) return 'continue';
-    return 'cancel';
-  });
-
-  // Fail closed guard check handler (Section 4)
-  operationManager.setGuardCheckFailedPrompt(async reason => {
-    const continueBtn = 'Proceed anyway';
-    const choice = await vscode.window.showWarningMessage(
-      `GitAxis Guard: Failed to perform safety checks.\n${reason}`,
-      { modal: true },
-      continueBtn
-    );
-    return choice === continueBtn;
-  });
-
-  // 3. Status Bar Item (Section 2)
+  // 2. Status Bar Item (Section 2)
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusBarItem.command = 'gitaxis.switchProfile';
   statusBarItem.tooltip = 'Click to switch GitAxis Profile';
@@ -308,11 +257,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<GitAxi
         .then(async choice => {
           try {
             if (choice === alwaysBtn) {
-              await profileManager.switchProfile(candidate.id, repo.path);
+              await profileManager.switchProfile(candidate.id, repo.path, confirmGlobalGitChange);
               await profileManager.associateRepository(repo.path, candidate.id);
               await refreshAll();
             } else if (choice === justOnceBtn) {
-              await profileManager.applyIdentityToRepository(candidate, repo.path);
+              await profileManager.applyIdentityToRepository(candidate, repo.path, confirmGlobalGitChange);
               await refreshAll();
             } else if (choice === chooseAnotherBtn) {
               await vscode.commands.executeCommand('gitaxis.switchProfile');
@@ -379,6 +328,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GitAxi
           const currentPath = getWorkspaceRepoPath();
           if (currentPath !== lastActiveRepoPath) {
             lastActiveRepoPath = currentPath;
+            await terminalAskpassService?.syncWithActiveProfile();
             await updateStatusBar();
             if (sidebarProvider) {
               await sidebarProvider.refresh();
@@ -405,7 +355,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GitAxi
   );
 
   logger.info('GitAxis extension activated successfully.');
-  return { operationManager, profileManager };
+  return { profileManager };
 }
 
 export function deactivate(): void {

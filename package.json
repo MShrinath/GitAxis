@@ -2,7 +2,7 @@
   "name": "gitaxis",
   "displayName": "GitAxis - Git & GitHub Profile Manager",
   "description": "Multi-profile Git and GitHub control center for VS Code. Switch work & personal accounts, automate folder routing, and isolate credentials.",
-  "version": "0.14.6",
+  "version": "0.15.0",
   "type": "commonjs",
   "license": "MIT",
   "pricing": "Free",
@@ -120,6 +120,11 @@
         "command": "gitaxis.scanAccounts",
         "title": "Scan Existing Accounts",
         "category": "GitAxis"
+      },
+      {
+        "command": "gitaxis.openGitHubRepo",
+        "title": "Open Repository on GitHub",
+        "category": "GitAxis"
       }
     ],
     "keybindings": [
@@ -145,16 +150,6 @@
           "default": false,
           "description": "Advanced: Show global Git identity scope option when creating profiles. Affects system-wide ~/.gitconfig."
         },
-        "gitaxis.guard.mode": {
-          "type": "string",
-          "enum": [
-            "block",
-            "warn",
-            "off"
-          ],
-          "default": "warn",
-          "description": "Commit and push safety guard mode: block mismatched operations, warn with actions, or disable."
-        },
         "gitaxis.autoDetectProfile": {
           "type": "boolean",
           "default": true,
@@ -164,11 +159,6 @@
           "type": "boolean",
           "default": true,
           "description": "Prompt to scan system Git and GitHub CLI configurations on first launch."
-        },
-        "gitaxis.confirmDestructiveOperations": {
-          "type": "boolean",
-          "default": true,
-          "description": "Require explicit confirmation for destructive Git operations (e.g. force push, reset --hard)."
         }
       }
     }
@@ -179,13 +169,15 @@
     "watch": "node esbuild.js --watch",
     "compile": "tsc -p ./",
     "typecheck": "tsc --noEmit",
-    "test": "mocha -r ts-node/register/transpile-only \"test/**/*.test.ts\"",
+    "test": "mocha -r ts-node/register/transpile-only \"test/*.test.ts\"",
+    "test:e2e": "npm run build && npm run compile && node out/test/e2e/runTest.js",
     "package": "npx @vscode/vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.6",
     "@types/node": "^20.11.24",
     "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.25.0",
     "mocha": "^10.8.2",
     "ts-node": "^10.9.2",

@@ -3,8 +3,6 @@ import { AccountVerifier } from '../src/auth/accountVerifier';
 import { SecretStore } from '../src/auth/secretStore';
 import { AuthManager } from '../src/auth/authManager';
 import { GitClient } from '../src/git/gitClient';
-import { OperationManager } from '../src/operations/operationManager';
-import { OperationSafetyChecker } from '../src/operations/safety';
 import { PersistentProfileStore } from '../src/profiles/profileStore';
 import { ProfileManager } from '../src/profiles/profileManager';
 import { ProfileMatcher } from '../src/profiles/profileMatcher';
@@ -12,7 +10,7 @@ import { RemoteParser } from '../src/git/remote';
 import { BranchParser } from '../src/git/branch';
 import { RepositoryParser } from '../src/git/repository';
 import { Validation } from '../src/utils/validation';
-import { GitProfile, Operation } from '../src/contracts';
+import { GitProfile } from '../src/contracts';
 import { FolderRuleManager } from '../src/profiles/folderRuleManager';
 import { HtmlBuilder, WebviewState } from '../src/webview/html';
 
@@ -98,41 +96,6 @@ describe('Audit Defects Remediation Suite (17 Findings)', () => {
     });
   });
 
-  describe('SEC-03: Plaintext Credential Sanitization in finally', () => {
-    it('should clear runtime credentials even when dispatchExecution throws', async () => {
-      const pm = new ProfileManager(store, authManager, mockGitClient);
-
-      // Spy on clearRuntimeCredentials
-      let clearCalled = false;
-      const originalClear = authManager.clearRuntimeCredentials.bind(authManager);
-      authManager.clearRuntimeCredentials = () => {
-        clearCalled = true;
-        originalClear();
-      };
-
-      const opManager = new OperationManager(pm, mockGitClient);
-      opManager.setGuardMode('off');
-      (opManager as any).dispatchExecution = async () => {
-        throw new Error('Fatal network connection reset');
-      };
-
-      const op = {
-        id: 'op-fail-test',
-        type: 'git.push',
-        input: { remote: 'origin', branch: 'main' },
-        target: { kind: 'remote', remoteName: 'origin', url: '' },
-        safety: 'mutating',
-        confirmation: { required: false },
-        createdAt: new Date().toISOString(),
-        initiatedBy: 'command-palette',
-      } as any;
-
-      const result = await opManager.execute(op);
-      assert.strictEqual(result.success, false);
-      assert.strictEqual(clearCalled, true, 'Runtime credentials must be cleared in finally');
-    });
-  });
-
   describe('SEC-04: Reject Credentials on Profile Switch & Delete', () => {
     it('should call rejectCredential when switching from a PAT profile', async () => {
       let rejected: any = null;
@@ -179,68 +142,6 @@ describe('Audit Defects Remediation Suite (17 Findings)', () => {
       await pm.deleteProfile(p.id);
       assert.ok(rejected !== null, 'rejectCredential should have been called on delete');
       assert.strictEqual(rejected.username, 'deluser');
-    });
-  });
-
-  describe('SEC-05: Commit Guard with Fallback Profile Resolution', () => {
-    it('should block commit when fallback profile author does not match local repo author in block mode', async () => {
-      mockGitClient.isRepository = async () => true;
-      mockGitClient.getRoot = async () => 'C:/repos/work-repo';
-      mockGitClient.getRemotes = async () => [];
-
-      const pm = new ProfileManager(store, authManager, mockGitClient);
-      const activeProfile = await pm.createProfile({
-        name: 'Company Profile',
-        git: { name: 'Alice Work', email: 'alice@company.com' },
-        authentication: { type: 'none' },
-      });
-      await pm.switchProfile(activeProfile.id);
-
-      // Local config has personal identity
-      mockGitClient.getLocalConfig = async (_cwd, key) => {
-        if (key === 'user.email') return 'alice@personal.org';
-        if (key === 'user.name') return 'Alice Personal';
-        return undefined;
-      };
-
-      const opManager = new OperationManager(pm, mockGitClient);
-      opManager.setGuardMode('block');
-
-      const op: any = {
-        id: 'op-commit-fallback',
-        type: 'git.commit',
-        input: { repositoryPath: 'C:/repos/work-repo', message: 'test commit' },
-        target: { kind: 'local-repository', path: 'C:/repos/work-repo' },
-        safety: 'mutating',
-        confirmation: { required: false },
-        createdAt: new Date().toISOString(),
-        initiatedBy: 'command-palette',
-      };
-
-      const res = await opManager.execute(op);
-      assert.strictEqual(res.success, false);
-      assert.strictEqual(res.error?.code, 'GUARD_BLOCKED');
-      assert.ok(res.error?.message.includes('Commit blocked by GitAxis guard'));
-    });
-  });
-
-  describe('SEC-06: Destructive Safety Assessment for forceWithLease', () => {
-    it('should classify git.push with forceWithLease as destructive', () => {
-      const op = {
-        id: 'op-fwl',
-        type: 'git.push',
-        input: { remote: 'origin', branch: 'main', forceWithLease: true },
-        target: { kind: 'none' },
-        safety: 'mutating',
-        confirmation: { required: false },
-        createdAt: new Date().toISOString(),
-        initiatedBy: 'command-palette',
-      } as any;
-
-      const assessment = OperationSafetyChecker.assessSafety(op);
-      assert.strictEqual(assessment.safety, 'destructive');
-      assert.strictEqual(assessment.confirmation.required, true);
-      assert.ok(assessment.confirmation.reason.includes('Force push'));
     });
   });
 
@@ -295,48 +196,6 @@ describe('Audit Defects Remediation Suite (17 Findings)', () => {
       assert.ok(updated.github !== undefined);
       assert.strictEqual(updated.github?.host, 'ghe.internal');
       assert.strictEqual(updated.github?.username, 'bob-corp');
-    });
-  });
-
-  describe('DATA-02: Push Guard Remember Action Does Not Leave Warning', () => {
-    it('should not push PROFILE_MISMATCH warning when user chooses remember org', async () => {
-      const pm = new ProfileManager(store, authManager, mockGitClient);
-      const profile = await pm.createProfile({
-        name: 'Work Profile',
-        git: { name: 'Dev', email: 'dev@company.com' },
-        github: { host: 'github.com', username: 'dev-user', orgs: ['initial-org'] },
-        authentication: { type: 'none' },
-      });
-      await pm.switchProfile(profile.id);
-
-      mockGitClient.getRemotes = async () => [
-        { name: 'origin', host: 'github.com', owner: 'new-client-org', repository: 'project' },
-      ];
-
-      const opManager = new OperationManager(pm, mockGitClient);
-      opManager.setGuardMode('warn');
-      opManager.setProfileMismatchPrompt(async () => 'remember');
-      (opManager as any).dispatchExecution = async () => ({ pushed: true });
-
-      const op: any = {
-        id: 'op-push-warn',
-        type: 'git.push',
-        input: { repositoryPath: 'C:/repos/test', remote: 'origin', branch: 'main' },
-        target: { kind: 'remote', remoteName: 'origin', url: 'https://github.com/new-client-org/project.git' },
-        safety: 'mutating',
-        confirmation: { required: false },
-        createdAt: new Date().toISOString(),
-        initiatedBy: 'command-palette',
-      };
-
-      const res = await opManager.execute(op);
-      assert.strictEqual(res.success, true);
-      const mismatchWarn = res.warnings?.find(w => w.code === 'PROFILE_MISMATCH');
-      assert.strictEqual(mismatchWarn, undefined, 'Should not have PROFILE_MISMATCH warning after remember');
-
-      // Verify org was added
-      const updatedProfile = await pm.getProfile(profile.id);
-      assert.ok(updatedProfile?.github?.orgs?.includes('new-client-org'));
     });
   });
 

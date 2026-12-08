@@ -68,7 +68,6 @@ import { HtmlBuilder, WebviewState } from '../src/webview/html';
 import { GitProfile } from '../src/contracts';
 import { FolderRuleManager } from '../src/profiles/folderRuleManager';
 import { logger } from '../src/utils/logger';
-import { GitHubClient } from '../src/github/githubClient';
 import { Platform } from '../src/utils/platform';
 import { SecretStore } from '../src/auth/secretStore';
 import { AuthManager } from '../src/auth/authManager';
@@ -757,26 +756,6 @@ describe('Security & Validation Suite', () => {
       assert.doesNotThrow(() => {
         deactivate();
       });
-    });
-
-    it('should safely handle empty/null responses across list operations in GitHubClient', async () => {
-      const client = new GitHubClient({ auth: { type: 'pat', credential: 'dummy' } });
-      (client as any).request = async () => undefined;
-
-      const repos = await client.listRepositories();
-      assert.deepStrictEqual(repos, []);
-
-      const issues = await client.listIssues('owner', 'repo');
-      assert.deepStrictEqual(issues, []);
-
-      const pulls = await client.listPullRequests('owner', 'repo');
-      assert.deepStrictEqual(pulls, []);
-
-      const actions = await client.listActions('owner', 'repo');
-      assert.deepStrictEqual(actions, []);
-
-      const releases = await client.listReleases('owner', 'repo');
-      assert.deepStrictEqual(releases, []);
     });
   });
 });

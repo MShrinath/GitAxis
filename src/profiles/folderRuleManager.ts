@@ -167,8 +167,7 @@ export class FolderRuleManager {
         const urlPattern = cleanRule.replace(/^hasconfig:remote\.\*\.url:/i, '').trim();
         const regexStr = '^' + urlPattern
           .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*\*/g, '.*')
-          .replace(/\*/g, '[^/]*') + '$';
+          .replace(/\*\*|\*/g, m => (m === '**' ? '.*' : '[^/]*')) + '$';
         regex = new RegExp(regexStr, 'i');
         this.regexCache.set(cleanRule, regex);
       }
@@ -222,9 +221,7 @@ export class FolderRuleManager {
       remotesKey = '::' + remotes.map(r => `${r.name || ''}=${r.fetchUrl || ''};${r.pushUrl || ''}`).join(',');
     }
     const isWinOrMac = Platform.isWindows() || Platform.isMacOS();
-    const profilesKey = profiles.length <= 10
-      ? profiles.map(p => p.id).join(',')
-      : `${profiles[0].id}_${profiles.length}_${profiles[profiles.length - 1].id}`;
+    const profilesKey = profiles.map(p => `${p.id}:${(p.folderRules || []).join('|')}`).join(',');
     const cacheKey = `${isWinOrMac ? '1' : '0'}:${targetPath}::${profilesKey}${remotesKey}`;
 
     const cached = this.resolveCache.get(cacheKey);

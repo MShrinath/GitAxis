@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.0] - 2026-12-08
+
+### Breaking Changes
+- **Removed Dead Operation & Guard Subsystem**: Removed unused `OperationManager`, `OperationSafetyChecker`, `ConfirmationHandler`, `GitHubClient`, `src/contracts/operation.ts`, and inert `gitaxis.guard.mode` / `gitaxis.confirmDestructiveOperations` settings.
+
+### Fixed
+- **Multi-Root Terminal `GIT_ASKPASS`**: Updated `TerminalAskpassService` and extension activation/editor/workspace listeners so `GIT_ASKPASS` resolves the profile for the active editor's repository, then the first workspace folder's repository, then the global active profile.
+- **Active Profile Deletion**: Fixed `PersistentProfileStore.delete()` reading `ACTIVE_PROFILE_KEY` after removing the profile from `idMap`, ensuring deleting the active profile updates or clears `ACTIVE_PROFILE_KEY`.
+- **Split `pushUrl` Preservation**: Fixed `ProfileManager.applyIdentityToRepository()` to derive owner/repo from `remote.pushOwner` and `remote.pushRepository` (falling back to fetch only when absent) when rewriting `remote.<name>.pushurl`.
+- **Folder Rule Cache Invalidation**: Cleared `FolderRuleManager` cache on profile create/update/delete and included rule-relevant fields in `resolveProfile` cache keys.
+- **Unbound Repo Global Confirmation**: Passed `confirmGlobalGitChange` in `promptUnboundRepo` when applying or switching global-scope profiles.
+- **SSH Verification Command Strings**: Fixed `AccountVerifier.verifySshKey()` to extract the `-i` key path when given an `ssh -i ...` command string.
+- **UI, Commands & Metadata**: Registered `gitaxis.openGitHubRepo` in `package.json`, respected `gitaxis.advanced.allowGlobalScope` in the sidebar profile form, deduplicated double `sidebarProvider.refresh()` calls, removed the dead `verifyProfile` webview action, aligned `authentication.source` values between CLI and sidebar creation, and added `.gitattributes` to enforce LF line endings on `dist/*.js`.
+
+### Added
+- **Extension Host E2E Smoke Tests**: Added `@vscode/test-electron` smoke tests (`npm run test:e2e`) verifying extension activation, command registration, `SecretStorage` profile lifecycle, and sidebar webview registration, and integrated them into CI along with VSIX packaging.
+
+---
+
 ## [0.14.6] - 2026-12-07
 
 ### Added

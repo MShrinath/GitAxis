@@ -4,6 +4,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
 import { ProfileManager } from '../profiles/profileManager';
+import { GitProfile } from '../contracts';
 import { Platform } from '../utils/platform';
 import { logger } from '../utils/logger';
 
@@ -17,6 +18,7 @@ export interface TerminalAskpassOptions {
   askpassJsPath: string;
   nodePath?: string;
   platform?: NodeJS.Platform;
+  resolveActiveProfile?: () => Promise<GitProfile | undefined>;
 }
 
 const MAX_BODY_BYTES = 8192;
@@ -111,13 +113,20 @@ export class TerminalAskpassService {
     await this.syncWithActiveProfile();
   }
 
+  private async resolveEffectiveProfile(): Promise<GitProfile | undefined> {
+    if (this.options.resolveActiveProfile) {
+      return this.options.resolveActiveProfile();
+    }
+    return this.profileManager.getActiveProfile();
+  }
+
   public async syncWithActiveProfile(): Promise<void> {
     if (this.disposed || !this.port || !this.sessionToken || !this.wrapperPath) {
       return;
     }
 
     try {
-      const active = await this.profileManager.getActiveProfile();
+      const active = await this.resolveEffectiveProfile();
       if (active?.authentication?.type === 'pat') {
         const token = await this.profileManager.getAuthManager().getPatAuth().getToken(active.id);
         if (token) {
@@ -302,7 +311,7 @@ export class TerminalAskpassService {
       return;
     }
 
-    const activeProfile = await this.profileManager.getActiveProfile();
+    const activeProfile = await this.resolveEffectiveProfile();
     if (!activeProfile || activeProfile.authentication?.type !== 'pat') {
       res.writeHead(204, noStoreHeaders);
       res.end();

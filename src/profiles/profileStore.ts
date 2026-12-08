@@ -301,14 +301,15 @@ export class PersistentProfileStore implements ProfileStore {
       return;
     }
 
+    const activeId = this.memento.get<string | undefined>(PersistentProfileStore.ACTIVE_PROFILE_KEY);
+
     this.idMap.delete(id);
     this.nameMap.delete(current.name.toLowerCase());
     this.cachedProfiles = this.cachedProfiles!.filter(p => p.id !== id);
     await this.memento.update(PersistentProfileStore.PROFILES_KEY, this.cachedProfiles);
 
     // If active profile was deleted, switch to first remaining or clear
-    const active = await this.getActive();
-    if (active && active.id === id) {
+    if (activeId === id) {
       const nextActive = this.cachedProfiles[0]?.id;
       await this.memento.update(PersistentProfileStore.ACTIVE_PROFILE_KEY, nextActive);
     }

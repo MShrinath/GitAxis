@@ -105,8 +105,6 @@ Configure via VS Code Settings (`Ctrl+,` / `Cmd+,`, search `GitAxis`):
 
 | Setting | Default | Description |
 |---|---|---|
-| `gitaxis.guard.mode` | `"warn"` | Safety level (`"block"`, `"warn"`, `"off"`) for pre-commit and pre-push guards. |
-| `gitaxis.confirmDestructiveOperations` | `true` | Confirmation for destructive Git commands (force push, rebase, hard reset). |
 | `gitaxis.autoDetectProfile` | `true` | Auto-detect and prompt profile switch based on repository remote. |
 | `gitaxis.promptScanOnFirstLaunch` | `true` | Prompt to scan local accounts on initial launch. |
 | `gitaxis.advanced.allowGlobalScope` | `false` | Enable global scope option (modifies machine-wide `~/.gitconfig`). |

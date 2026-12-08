@@ -341,7 +341,14 @@ export function registerProfileCommands(
         github: githubUsername ? { host: githubHost, username: githubUsername.trim() } : undefined,
         authentication: {
           type: authSelection.type,
-          source: authSelection.type === 'pat' ? 'vs-code-secret-storage' : 'user-input',
+          source:
+            authSelection.type === 'pat'
+              ? 'vs-code-secret-storage'
+              : authSelection.type === 'github-cli'
+              ? 'github-cli'
+              : authSelection.type === 'credential-manager'
+              ? 'git-credential-manager'
+              : 'user-input',
           sshKeyPath: sshKeyPath?.trim() || undefined,
         },
       };

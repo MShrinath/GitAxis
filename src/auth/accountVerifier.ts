@@ -233,6 +233,26 @@ export class AccountVerifier {
     }
   }
 
+  public static extractSshKeyPath(rawSshKeyPath: string): string {
+    let resolved = rawSshKeyPath.trim();
+    if (/^ssh\s+/i.test(resolved)) {
+      const tokens = resolved.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+      for (let i = 1; i < tokens.length; i++) {
+        if (tokens[i] === '-i' && tokens[i + 1]) {
+          resolved = tokens[i + 1];
+          break;
+        }
+      }
+    }
+    if ((resolved.startsWith('"') && resolved.endsWith('"')) || (resolved.startsWith("'") && resolved.endsWith("'"))) {
+      resolved = resolved.slice(1, -1).trim();
+    }
+    if (resolved.startsWith('~')) {
+      resolved = path.join(os.homedir(), resolved.slice(1));
+    }
+    return Platform.normalizePath(resolved);
+  }
+
   public async verifySshKey(
     sshKeyPath?: string,
     host: string = 'github.com',
@@ -250,11 +270,7 @@ export class AccountVerifier {
         };
       }
 
-      let resolvedKeyPath = rawSshKeyPath;
-      if (resolvedKeyPath.startsWith('~')) {
-        resolvedKeyPath = path.join(os.homedir(), resolvedKeyPath.slice(1));
-      }
-      const normalizedKeyPath = Platform.normalizePath(resolvedKeyPath);
+      const normalizedKeyPath = AccountVerifier.extractSshKeyPath(rawSshKeyPath);
       args.push('-i', normalizedKeyPath, '-o', 'IdentitiesOnly=yes');
     }
 

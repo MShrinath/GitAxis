@@ -30,6 +30,7 @@ export interface WebviewState {
   linkedProfileId?: string;
   discoveredAccounts?: DiscoveredAccount[];
   scanPerformed?: boolean;
+  allowGlobalScope?: boolean;
 }
 
 export interface HtmlRenderOptions {
@@ -391,10 +392,14 @@ export class HtmlBuilder {
             <input type="radio" name="form-scope" value="local" checked />
             <span>Current Repo (local)</span>
           </label>
-          <label class="radio-item">
+          ${
+            state.allowGlobalScope
+              ? `<label class="radio-item">
             <input type="radio" name="form-scope" value="global" />
             <span>Global</span>
-          </label>
+          </label>`
+              : ''
+          }
         </div>
       </div>
 

@@ -61,6 +61,7 @@ export class ProfileManager {
     if (secretToken && input.authentication.type === 'pat') {
       await this.authManager.saveTokenForProfile(profile.id, secretToken);
     }
+    this.folderRuleManager.clearCache();
     logger.info(`Profile created: ${profile.name} (${profile.id})`);
     return profile;
   }
@@ -72,6 +73,7 @@ export class ProfileManager {
     } else if (input.authentication?.type && input.authentication.type !== 'pat') {
       await this.authManager.clearAuthForProfile(id);
     }
+    this.folderRuleManager.clearCache();
     logger.info(`Profile updated: ${updated.name} (${id})`);
     return updated;
   }
@@ -132,6 +134,7 @@ export class ProfileManager {
     }
     await this.authManager.clearAuthForProfile(id);
     await this.store.delete(id);
+    this.folderRuleManager.clearCache();
     logger.info(`Profile deleted: ${id}`);
   }
 
@@ -379,8 +382,12 @@ export class ProfileManager {
                 const fetchProto = remote.fetchUrl?.startsWith('http://') ? 'http' : 'https';
                 const fetchNewUrl = `${fetchProto}://${userPrefix}${hostWithPort}/${owner}/${cleanRepo}.git`;
 
+                const pushParsed = remote.pushUrl ? RemoteParser.parseUrl(remote.pushUrl) : undefined;
+                const pushOwner = remote.pushOwner || pushParsed?.owner || owner;
+                const rawPushRepo = remote.pushRepository || pushParsed?.repository || cleanRepo;
+                const cleanPushRepo = rawPushRepo.replace(/\.git$/, '');
                 const pushProto = (remote.pushUrl || remote.fetchUrl)?.startsWith('http://') ? 'http' : 'https';
-                const pushNewUrl = `${pushProto}://${userPrefix}${hostWithPort}/${owner}/${cleanRepo}.git`;
+                const pushNewUrl = `${pushProto}://${userPrefix}${hostWithPort}/${pushOwner}/${cleanPushRepo}.git`;
 
                 if (isFetchHttps && remote.fetchUrl !== fetchNewUrl) {
                   await this.gitClient.setRemoteUrl(targetPath, remote.name, fetchNewUrl);

@@ -24,7 +24,6 @@ const ALLOWED_COMMANDS = new Set([
   'openInBrowser',
   'openGitHubRepo',
   'useRecommended',
-  'verifyProfile',
   'dismissDiscovered',
   'verifyToken',
   'testSshKey',
@@ -79,7 +78,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
                 break;
               }
               await vscode.commands.executeCommand('gitaxis.switchProfile', message.profileId);
-              await this.refresh();
+              if (!this.onProfileChanged) {
+                await this.refresh();
+              }
             } else {
               await vscode.commands.executeCommand('gitaxis.switchProfile');
             }
@@ -113,8 +114,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
             await this.applyProfileIfActive(created);
             this.view?.webview.postMessage({ command: 'saveSuccess', profileId: created.id });
             vscode.window.showInformationMessage(`Profile "${created.name}" created successfully!`);
-            this.onProfileChanged?.();
-            await this.refresh();
+            await this.notifyAndRefresh();
             break;
           }
 
@@ -154,8 +154,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
             await this.applyProfileIfActive(updated);
             this.view?.webview.postMessage({ command: 'saveSuccess', profileId: updated.id });
             vscode.window.showInformationMessage(`Profile "${updated.name}" updated successfully!`);
-            this.onProfileChanged?.();
-            await this.refresh();
+            await this.notifyAndRefresh();
             break;
           }
 
@@ -174,8 +173,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
               delete this.profileStatuses[message.profileId];
               this.view?.webview.postMessage({ command: 'profileDeleted', profileId: message.profileId });
               vscode.window.showInformationMessage(`Profile "${profileName}" deleted.`);
-              this.onProfileChanged?.();
-              await this.refresh();
+              await this.notifyAndRefresh();
             }
             break;
           }
@@ -242,8 +240,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
             const created = await this.profileManager.createProfile(accountToImport);
             this.discoveredAccounts.splice(message.index, 1);
             vscode.window.showInformationMessage(`Profile "${created.name}" imported successfully!`);
-            this.onProfileChanged?.();
-            await this.refresh();
+            await this.notifyAndRefresh();
             break;
           }
 
@@ -272,42 +269,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
                 repoPath,
                 confirmGlobalGitChange
               );
-              this.onProfileChanged?.();
-              await this.refresh();
-            }
-            break;
-          }
-
-          case 'verifyProfile': {
-            const profile = await this.getValidProfileFromMessage(message, 'verify');
-            if (!profile) break;
-            if (this.accountVerifier) {
-              const repoPath = await this.getActiveRepoPath();
-              const res = await this.accountVerifier.verifyProfile(profile, repoPath, { force: true, onDemand: true });
-              this.profileStatuses[profile.id] = {
-                verified: res.success,
-                status: res.status || (res.success ? 'verified' : 'failed'),
-                message: res.message,
-              };
-              this.view?.webview.postMessage({
-                command: 'verificationResult',
-                profileId: message.profileId,
-                result: res,
-              });
-              const active = await this.profileManager.getActiveProfile();
-              this.view?.webview.postMessage({
-                command: 'verificationStatuses',
-                statuses: this.profileStatuses,
-                activeProfileId: active?.id,
-              });
-              if (res.success) {
-                if (await this.profileManager.syncVerifiedLogin(profile, res.login, this.onProfileChanged)) {
-                  await this.refresh();
-                }
-                vscode.window.showInformationMessage(`Verified "${profile.name}": ${res.message}`);
-              } else {
-                vscode.window.showWarningMessage(`Verification warning for "${profile.name}": ${res.message}`);
-              }
+              await this.notifyAndRefresh();
             }
             break;
           }
@@ -404,8 +366,15 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     }
     this.discoveredAccounts = [];
     vscode.window.showInformationMessage(`Successfully created ${count} profile(s) from discovered accounts!`);
-    this.onProfileChanged?.();
-    await this.refresh();
+    await this.notifyAndRefresh();
+  }
+
+  private async notifyAndRefresh(): Promise<void> {
+    if (this.onProfileChanged) {
+      await this.onProfileChanged();
+    } else {
+      await this.refresh();
+    }
   }
 
   public async refresh(): Promise<void> {
@@ -525,6 +494,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       discoveredAccounts: this.discoveredAccounts,
       scanPerformed: this.scanPerformed,
       profileStatuses: this.profileStatuses,
+      allowGlobalScope: vscode.workspace.getConfiguration('gitaxis').get<boolean>('advanced.allowGlobalScope', false),
     };
   }
 

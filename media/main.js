@@ -438,18 +438,6 @@
         }
         break;
       }
-      case 'verifyProfile': {
-        const profileId = target.getAttribute('data-profile-id');
-        if (profileId) {
-          const resBox = document.getElementById('verify-result-' + profileId);
-          if (resBox) {
-            resBox.innerHTML = '<span class="hint-text">Verifying account credentials...</span>';
-            resBox.classList.remove('hidden');
-          }
-          vscode.postMessage({ command: 'verifyProfile', profileId });
-        }
-        break;
-      }
       case 'editProfile': {
         const profileId = target.getAttribute('data-profile-id');
         if (profileId) {
@@ -573,36 +561,6 @@
         } else {
           activeTitle.classList.add('status-unverified');
           activeTitle.title = 'Verification warning: ' + (stat.message || '');
-        }
-      }
-    } else if (msg.command === 'verificationResult') {
-      const resBox = document.getElementById('verify-result-' + msg.profileId);
-      if (resBox && msg.result) {
-        resBox.classList.remove('hidden');
-        resBox.textContent = '';
-
-        var badge = document.createElement('div');
-        badge.className = msg.result.success ? 'badge badge-success' : 'badge badge-danger';
-        badge.textContent = msg.result.message || (msg.result.success ? 'Verified' : 'Verification failed');
-        resBox.appendChild(badge);
-
-        if (msg.result.success) {
-          if (msg.result.scopes && msg.result.scopes.length > 0) {
-            var sc = document.createElement('div');
-            sc.className = 'sub';
-            sc.style.marginTop = '2px';
-            sc.style.fontSize = '10px';
-            sc.textContent = 'Scopes: ' + msg.result.scopes.join(', ');
-            resBox.appendChild(sc);
-          }
-          if (msg.result.expiration) {
-            var exp = document.createElement('div');
-            exp.className = 'sub';
-            exp.style.marginTop = '2px';
-            exp.style.fontSize = '10px';
-            exp.textContent = 'Expires: ' + msg.result.expiration;
-            resBox.appendChild(exp);
-          }
         }
       }
     } else if (msg.command === 'verifyTokenResult') {
