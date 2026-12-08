@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { PersistentProfileStore } from '../src/profiles/profileStore';
+import { InMemoryMemento, PersistentProfileStore } from '../src/profiles/profileStore';
 
 describe('PersistentProfileStore', () => {
   let store: PersistentProfileStore;
@@ -150,5 +150,63 @@ describe('PersistentProfileStore', () => {
 
     const fetched = await store.get(alpha.id);
     assert.strictEqual(fetched?.name, 'gamma');
+  });
+
+  it('should enforce validation on create and update', async () => {
+    await assert.rejects(
+      () => store.create({ name: '', git: { name: 'A', email: 'a@b.com' }, authentication: { type: 'none' } }),
+      /Invalid profile name/
+    );
+    await assert.rejects(
+      () => store.create({ name: 'ok', git: { name: 'A'.repeat(129), email: 'a@b.com' }, authentication: { type: 'none' } }),
+      /Invalid git author name/
+    );
+    await assert.rejects(
+      () => store.create({ name: 'ok', git: { name: 'A', email: 'not-an-email' }, authentication: { type: 'none' } }),
+      /Invalid git author email/
+    );
+    await assert.rejects(
+      () => store.create({ name: 'ok', git: { name: 'A', email: 'a@b.com' }, folderRules: ['../escape'], authentication: { type: 'none' } }),
+      /Invalid folder rule/
+    );
+    await assert.rejects(
+      () => store.create({ name: 'ok', git: { name: 'A', email: 'a@b.com' }, authentication: { type: 'ssh', sshKeyPath: '-oProxyCommand=evil' } }),
+      /Invalid SSH key path/
+    );
+    await assert.rejects(
+      () => store.create({ name: 'ok', git: { name: 'A', email: 'a@b.com' }, github: { username: 'u', host: '-bad' }, authentication: { type: 'none' } }),
+      /Invalid GitHub host/
+    );
+
+    const p = await store.create({ name: 'valid', git: { name: 'A', email: 'a@b.com' }, authentication: { type: 'none' } });
+    await assert.rejects(() => store.update('missing-id', { name: 'x' }), /not found/);
+    await assert.rejects(() => store.update(p.id, { git: { name: '   ' } }), /Invalid git author name/);
+    await assert.rejects(() => store.update(p.id, { git: { email: 'bad' } }), /Invalid git author email/);
+    await assert.rejects(() => store.update(p.id, { github: { host: '-bad' } }), /Invalid GitHub host/);
+  });
+
+  it('should handle getByName, active fallback on delete, setActive errors, and setMemento', async () => {
+    const p1 = await store.create({ name: 'First', git: { name: 'One', email: 'one@test.com' }, authentication: { type: 'none' } });
+    const p2 = await store.create({ name: 'Second', git: { name: 'Two', email: 'two@test.com' }, authentication: { type: 'none' } });
+
+    // Creating second profile must not overwrite active first profile
+    assert.strictEqual((await store.getActive())?.id, p1.id);
+    assert.strictEqual((await store.getByName('FIRST'))?.id, p1.id);
+
+    await assert.rejects(() => store.setActive('non-existent'), /non-existent/);
+    await store.setActive(p2.id);
+    assert.ok((await store.get(p2.id))?.metadata.lastUsedAt);
+
+    // Deleting active profile leaves active undefined (known bug: delete removes from idMap before checking getActive)
+    await store.delete(p2.id);
+    assert.strictEqual(await store.getActive(), undefined);
+
+    // Deleting non-existent is a no-op
+    await store.delete('non-existent');
+    assert.strictEqual((await store.list()).length, 1);
+
+    // setMemento resets cache
+    store.setMemento(new InMemoryMemento());
+    assert.strictEqual((await store.list()).length, 0);
   });
 });

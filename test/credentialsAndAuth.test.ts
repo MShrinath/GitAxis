@@ -955,5 +955,145 @@ describe('Credentials & Authentication Suite', () => {
         globalThis.fetch = originalFetch;
       }
     });
+
+    it('verifyPatToken should handle blank token, 401/403/500, enterprise API URL, and network errors', async () => {
+      const verifier = new AccountVerifier(secretStore, mockGitClient);
+
+      const blank = await verifier.verifyPatToken('   ');
+      assert.strictEqual(blank.success, false);
+      assert.strictEqual(blank.status, 'failed');
+
+      const originalFetch = globalThis.fetch;
+      let capturedUrl = '';
+      try {
+        globalThis.fetch = (async (url: any) => {
+          capturedUrl = String(url);
+          return new Response('', { status: 401 });
+        }) as any;
+        const r401 = await verifier.verifyPatToken('tok', 'https://git.corp.local/');
+        assert.strictEqual(capturedUrl, 'https://git.corp.local/api/v3/user');
+        assert.strictEqual(r401.success, false);
+        assert.ok(r401.message.includes('401'));
+
+        globalThis.fetch = (async () => new Response('', { status: 403 })) as any;
+        const r403 = await verifier.verifyPatToken('tok');
+        assert.strictEqual(r403.success, false);
+        assert.ok(r403.message.includes('403'));
+
+        globalThis.fetch = (async () => new Response('', { status: 500, statusText: 'Internal Server Error' })) as any;
+        const r500 = await verifier.verifyPatToken('tok');
+        assert.strictEqual(r500.success, false);
+        assert.ok(r500.message.includes('500'));
+
+        globalThis.fetch = (async () => {
+          throw new Error('connect failed https://user:ghp_1234567890abcdef1234567890abcdef@github.com');
+        }) as any;
+        const rNet = await verifier.verifyPatToken('tok');
+        assert.strictEqual(rNet.success, false);
+        assert.strictEqual(rNet.message.includes('ghp_1234567890abcdef'), false);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it('verifySshKey and parseSshOutput should handle invalid host, username mismatch, and permission denied', async () => {
+      const verifier = new AccountVerifier(secretStore, mockGitClient);
+
+      const badHost = await verifier.verifySshKey(undefined, 'bad host; rm -rf /');
+      assert.strictEqual(badHost.success, false);
+      assert.ok(badHost.message.includes('Invalid host'));
+
+      const mismatch = (verifier as any).parseSshOutput('Hi otheruser! You have successfully authenticated.', 'expecteduser');
+      assert.strictEqual(mismatch.success, false);
+      assert.strictEqual(mismatch.login, 'otheruser');
+
+      const denied = (verifier as any).parseSshOutput('git@github.com: Permission denied (publickey).');
+      assert.strictEqual(denied.success, false);
+      assert.ok(denied.message.includes('Permission denied'));
+
+      const unknown = (verifier as any).parseSshOutput('Connection timed out');
+      assert.strictEqual(unknown.success, false);
+      assert.ok(unknown.message.includes('SSH response: Connection timed out'));
+    });
+
+    it('verifyProfile for github-cli should handle missing token, API error, and success', async () => {
+      let mockGhToken: string | undefined;
+      const mockGhCli: any = { getToken: async () => mockGhToken };
+      const verifier = new AccountVerifier(secretStore, mockGitClient, mockGhCli);
+
+      const profile: any = {
+        id: 'p-ghcli',
+        name: 'GhCliProfile',
+        git: { name: 'GH', email: 'gh@test.com' },
+        github: { host: 'github.com', username: 'octo' },
+        authentication: { type: 'github-cli' },
+      };
+
+      const noTok = await verifier.verifyProfile(profile, undefined, { force: true });
+      assert.strictEqual(noTok.success, false);
+      assert.ok(noTok.message.includes('octo'));
+
+      mockGhToken = 'gho_testtoken';
+      const originalFetch = globalThis.fetch;
+      try {
+        globalThis.fetch = (async () => new Response('', { status: 401 })) as any;
+        const badRes = await verifier.verifyProfile(profile, undefined, { force: true });
+        assert.strictEqual(badRes.success, false);
+        assert.ok(badRes.message.includes('401'));
+
+        globalThis.fetch = (async () => new Response(JSON.stringify({ login: 'octo', id: 7 }), { status: 200 })) as any;
+        const okRes = await verifier.verifyProfile(profile, undefined, { force: true });
+        assert.strictEqual(okRes.success, true);
+        assert.strictEqual(okRes.status, 'verified');
+        assert.strictEqual(okRes.email, '7+octo@users.noreply.github.com');
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it('AuthManager and SecretStore should handle oauth, ssh, none, clearRuntimeCredentials, and deleteAllForProfile', async () => {
+      const authManager = new AuthManager(secretStore);
+      await secretStore.setSecret('p-sec', 'github-token', 'tok1');
+      await secretStore.setSecret('p-sec', 'oauth-access-token', 'oauth1');
+      await secretStore.setSecret('p-sec', 'oauth-refresh-token', 'ref1');
+      await secretStore.setSecret('p-sec', 'ssh-passphrase', 'pass1');
+
+      assert.strictEqual(secretStore.getSecretKey('p/1', 'github-token!'), 'gitaxis.profile.p1.github-token');
+
+      const oauthRes = await authManager.resolveAuthentication({
+        id: 'p-sec',
+        name: 'OAuth',
+        git: { name: 'O', email: 'o@t.com', scope: 'local' },
+        authentication: { type: 'oauth' },
+        metadata: { source: 'manual' },
+        createdAt: '',
+        updatedAt: '',
+      });
+      assert.strictEqual(oauthRes.type, 'oauth');
+      assert.strictEqual(oauthRes.credential, 'oauth1');
+
+      const sshRes = await authManager.resolveAuthentication({
+        id: 'p-sec',
+        name: 'SSH',
+        git: { name: 'S', email: 's@t.com', scope: 'local' },
+        authentication: { type: 'ssh' },
+        metadata: { source: 'manual' },
+        createdAt: '',
+        updatedAt: '',
+      });
+      assert.strictEqual(sshRes.type, 'ssh');
+      assert.strictEqual(sshRes.host, 'github.com');
+
+      await authManager.clearAuthForProfile('p-sec');
+      assert.strictEqual(await secretStore.getSecret('p-sec', 'github-token'), undefined);
+      assert.strictEqual(await secretStore.getSecret('p-sec', 'oauth-access-token'), undefined);
+      assert.strictEqual(await secretStore.getSecret('p-sec', 'oauth-refresh-token'), undefined);
+      assert.strictEqual(await secretStore.getSecret('p-sec', 'ssh-passphrase'), undefined);
+
+      let cleared = false;
+      (authManager.getGhCliAuth() as any).clearTokenCache = () => { cleared = true; };
+      authManager.clearRuntimeCredentials();
+      assert.strictEqual(cleared, true);
+    });
   });
 });

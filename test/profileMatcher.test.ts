@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { PersistentProfileStore } from '../src/profiles/profileStore';
-import { ProfileMatcher } from '../src/profiles/profileMatcher';
+import { classifyProfile, ProfileMatcher } from '../src/profiles/profileMatcher';
 import { GitRemote } from '../src/contracts';
 
 describe('ProfileMatcher', () => {
@@ -119,5 +119,58 @@ describe('ProfileMatcher', () => {
       remotes: [{ name: 'origin', host: 'github.com', owner: 'orteam-1', repository: 'repo' }],
     });
     assert.notStrictEqual(match4.recommendedProfileId, qmarkProfile.id);
+  });
+
+  it('should handle empty store, stale association, confidence boundaries, score cap, and pushHost/pushOwner', async () => {
+    const emptyMatcher = new ProfileMatcher(new PersistentProfileStore());
+    const emptyResult = await emptyMatcher.match({ localGitEmail: 'work@company.com' });
+    assert.strictEqual(emptyResult.confidence, 'none');
+    assert.deepStrictEqual(emptyResult.matches, []);
+
+    // Stale association pointing to deleted profile should fall back to normal matching
+    await store.setAssociation('/workspace/stale', 'deleted-id');
+    const fallback = await matcher.match({
+      repositoryPath: '/workspace/stale',
+      localGitEmail: 'PERSONAL@GMAIL.COM',
+    });
+    assert.strictEqual(fallback.confidence, 'low'); // email = 25 (< 35)
+    assert.strictEqual(fallback.matches[0].score, 25);
+
+    // Medium boundary: email (25) + name (10) = 35 (>= 35, < 65)
+    const medium = await matcher.match({
+      localGitEmail: 'work@company.com',
+      localGitName: 'Work User',
+    });
+    assert.strictEqual(medium.confidence, 'medium');
+    assert.strictEqual(medium.matches[0].score, 35);
+
+    // High boundary + score cap: host (20) + owner (45) + email (25) + name (10) = 100 -> capped at 99
+    const capped = await matcher.match({
+      remotes: [{ name: 'fork', host: 'other.com', owner: 'other', pushHost: 'GITHUB.COM', pushOwner: 'COMPANY-ORG' }],
+      localGitEmail: 'work@company.com',
+      localGitName: 'Work User',
+    });
+    assert.strictEqual(capped.confidence, 'high');
+    assert.strictEqual(capped.matches[0].score, 99);
+  });
+
+  it('should classify profiles into work, personal, and active categories', () => {
+    assert.strictEqual(classifyProfile(null).category, 'active');
+    assert.strictEqual(classifyProfile(undefined).badgeLabel, 'Active');
+
+    const work = classifyProfile({ name: 'Corp', git: { email: 'me@work.co' } });
+    assert.strictEqual(work.category, 'work');
+    assert.strictEqual(work.isWork, true);
+    assert.strictEqual(work.isPersonal, false);
+    assert.strictEqual(work.badgeClass, 'badge-info');
+
+    const personal = classifyProfile({ name: 'Personal', git: { email: 'me@gmail.com' } });
+    assert.strictEqual(personal.category, 'personal');
+    assert.strictEqual(personal.isPersonal, true);
+    assert.strictEqual(personal.badgeClass, 'badge-success');
+
+    const neutral = classifyProfile({ name: 'OSS', git: { email: 'oss@example.com' } });
+    assert.strictEqual(neutral.category, 'active');
+    assert.strictEqual(neutral.icon, '$(account)');
   });
 });
